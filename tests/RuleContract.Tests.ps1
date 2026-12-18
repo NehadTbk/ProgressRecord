@@ -143,4 +143,18 @@ Describe 'Invoke-RuleAction' {
         Invoke-RuleAction -Rule $rule -State $state -WarningAction SilentlyContinue | Should -BeFalse
         $state.ActionRan | Should -BeNullOrEmpty
     }
+
+    It 'counts a program that ends with an error code as a failure' {
+        $rule = Get-ValidRule
+        $rule.Action = { cmd.exe /c exit 3; $State.ActionRan = $true }
+        Invoke-RuleAction -Rule $rule -State $state -WarningAction SilentlyContinue | Should -BeFalse
+        $state.ActionRan | Should -BeNullOrEmpty
+    }
+
+    It 'still returns $false when warnings are set to stop' {
+        $rule = Get-ValidRule
+        $rule.Action = { throw 'disk not found' }
+        { Invoke-RuleAction -Rule $rule -State $state -WarningAction Stop 3>$null } | Should -Not -Throw
+        Invoke-RuleAction -Rule $rule -State $state -WarningAction Stop 3>$null | Should -BeFalse
+    }
 }

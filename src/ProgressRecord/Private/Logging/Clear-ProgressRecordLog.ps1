@@ -27,13 +27,13 @@ function Clear-ProgressRecordLog {
     )
 
     $limit = [datetime]::Now.AddDays(-$Days)
-    $oldFiles = Get-ChildItem -Path $LogFolder -Filter 'ProgressRecord_*.log' -File -ErrorAction SilentlyContinue |
+    $oldFiles = Get-ChildItem -LiteralPath $LogFolder -Filter 'ProgressRecord_*.log' -File -ErrorAction SilentlyContinue |
         Where-Object LastWriteTime -lt $limit
 
     foreach ($file in $oldFiles) {
         if ($PSCmdlet.ShouldProcess($file.FullName, 'Remove old log file')) {
             try {
-                Remove-Item -Path $file.FullName -ErrorAction Stop
+                Remove-Item -LiteralPath $file.FullName -ErrorAction Stop
             }
             catch {
                 Write-Warning "Log: could not remove $($file.Name): $($_.Exception.Message)"

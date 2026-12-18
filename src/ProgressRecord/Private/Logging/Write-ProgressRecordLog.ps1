@@ -14,7 +14,9 @@ function Write-ProgressRecordLog {
         - Warnings and errors are also shown as a warning in the console, info only with -Verbose.
         - Writing the log never stops the agent: when the file cannot be written, a
           warning is shown instead.
-        - The first entry of a day removes log files older than 14 days.
+        - The first entry of a day in a folder removes log files older than 14 days
+          from it, except in a dry run (-WhatIf).
+        - Line breaks in a message or value are written as \r and \n.
 
     .PARAMETER Message
         What happened.
@@ -63,8 +65,14 @@ function Write-ProgressRecordLog {
         }
     }
 
+    # One entry must stay one line, also when a message or value has line breaks
+    $flat = { param($Text) ([string]$Text) -replace "`r", '\r' -replace "`n", '\n' }
+
+    # A warning set to stop must never turn logging into an error
+    $warningAction = if ($WarningPreference -in 'Stop', 'Inquire') { 'Continue' } else { $WarningPreference }
+
     $now = [datetime]::Now
-    $line = '{0} [{1}] [{2}] {3}' -f $now.ToString('yyyy-MM-ddTHH:mm:ss.fffzzz', $invariant), $Level, $Source, $Message
+    $line = '{0} [{1}] [{2}] {3}' -f $now.ToString('yyyy-MM-ddTHH:mm:ss.fffzzz', $invariant), $Level, (& $flat $Source), (& $flat $Message)
 
     if ($Data) {
         $pairs = foreach ($key in $Data.Keys) {
@@ -75,33 +83,36 @@ function Write-ProgressRecordLog {
             else {
                 [System.Convert]::ToString($value, $invariant)
             }
+            $text = & $flat $text
             if ($text -match '\s') { $text = '"{0}"' -f $text }
-            '{0}={1}' -f $key, $text
+            '{0}={1}' -f (& $flat $key), $text
         }
         $line = '{0} {1}' -f $line, ($pairs -join ' ')
     }
 
     switch ($Level) {
         'Info' { Write-Verbose "[$Source] $Message" }
-        'Warning' { Write-Warning "[$Source] $Message" }
-        'Error' { Write-Warning "ERROR [$Source] $Message" }
+        'Warning' { Write-Warning "[$Source] $Message" -WarningAction $warningAction }
+        'Error' { Write-Warning "ERROR [$Source] $Message" -WarningAction $warningAction }
     }
 
     try {
-        if (-not (Test-Path -Path $LogFolder -PathType Container)) {
+        if (-not (Test-Path -LiteralPath $LogFolder -PathType Container)) {
             $null = New-Item -Path $LogFolder -ItemType Directory -Force -WhatIf:$false -ErrorAction Stop
         }
 
+        # Clean up once a day per folder, and never in a dry run
         $today = $now.ToString('yyyy-MM-dd', $invariant)
-        if ($script:ProgressRecordLogCleanedOn -ne $today) {
-            $script:ProgressRecordLogCleanedOn = $today
-            Clear-ProgressRecordLog -LogFolder $LogFolder -WhatIf:$false
+        if (-not $script:ProgressRecordLogCleanedOn) { $script:ProgressRecordLogCleanedOn = @{} }
+        if ($script:ProgressRecordLogCleanedOn[$LogFolder] -ne $today -and -not $WhatIfPreference) {
+            $script:ProgressRecordLogCleanedOn[$LogFolder] = $today
+            Clear-ProgressRecordLog -LogFolder $LogFolder
         }
 
         $file = Join-Path $LogFolder "ProgressRecord_$today.log"
-        Add-Content -Path $file -Value $line -Encoding utf8 -WhatIf:$false -ErrorAction Stop
+        Add-Content -LiteralPath $file -Value $line -Encoding utf8 -WhatIf:$false -ErrorAction Stop
     }
     catch {
-        Write-Warning "Log: could not write to ${LogFolder}: $($_.Exception.Message)"
+        Write-Warning "Log: could not write to ${LogFolder}: $($_.Exception.Message)" -WarningAction $warningAction
     }
 }

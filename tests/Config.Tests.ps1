@@ -6,6 +6,7 @@ BeforeAll {
     $configFolder = "$PSScriptRoot\..\src\ProgressRecord\Private\Config"
     . "$configFolder\Test-ProgressRecordConfig.ps1"
     . "$configFolder\Read-ProgressRecordConfig.ps1"
+    . "$configFolder\Save-LastValidConfig.ps1"
 
     $examplePath = "$PSScriptRoot\..\config\settings.example.json"
 
@@ -184,5 +185,49 @@ Describe 'Read-ProgressRecordConfig' {
     It 'refuses to start when the file is missing and there is no copy' {
         { Read-ProgressRecordConfig -Path $path -WarningAction SilentlyContinue } |
             Should -Throw '*no valid config found*'
+    }
+
+    It 'reads a config whose path has square brackets' {
+        $bracketPath = Join-Path $TestDrive 'settings[1].json'
+        Set-Content -LiteralPath $bracketPath -Value $validJson
+        $config = Read-ProgressRecordConfig -Path $bracketPath
+        $config.Computers[0].Name | Should -Be 'Central-PC'
+        Test-Path -LiteralPath (Join-Path $TestDrive 'settings[1].last-valid.json') | Should -BeTrue
+    }
+
+    It 'falls back to the last valid config when the file is locked' {
+        Set-Content -Path $path -Value $validJson
+        $null = Read-ProgressRecordConfig -Path $path
+
+        $lock = [System.IO.File]::Open($path, 'Open', 'Read', 'None')
+        try {
+            $config = Read-ProgressRecordConfig -Path $path -WarningVariable warnings -WarningAction SilentlyContinue
+        }
+        finally {
+            $lock.Dispose()
+        }
+        $config.Computers[0].Name | Should -Be 'Central-PC'
+        $warnings -join "`n" | Should -Match 'could not read'
+    }
+}
+
+Describe 'Save-LastValidConfig' {
+    It 'keeps the old copy when writing the new one fails' {
+        $copyPath = Join-Path $TestDrive 'copy.last-valid.json'
+        Set-Content -Path $copyPath -Value 'old copy'
+        # A folder where the temporary file should go makes the write fail
+        $null = New-Item -Path "$copyPath.tmp" -ItemType Directory
+
+        Save-LastValidConfig -Json 'new copy' -Path $copyPath -WarningVariable warnings -WarningAction SilentlyContinue
+        Get-Content -Path $copyPath | Should -Be 'old copy'
+        $warnings -join "`n" | Should -Match 'could not save the last valid copy'
+    }
+
+    It 'replaces the old copy when the write works' {
+        $copyPath = Join-Path $TestDrive 'ok.last-valid.json'
+        Set-Content -Path $copyPath -Value 'old copy'
+        Save-LastValidConfig -Json 'new copy' -Path $copyPath
+        Get-Content -Path $copyPath | Should -Be 'new copy'
+        "$copyPath.tmp" | Should -Not -Exist
     }
 }

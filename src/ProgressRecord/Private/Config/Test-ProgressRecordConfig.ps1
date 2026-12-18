@@ -31,7 +31,7 @@ function Test-ProgressRecordConfig {
         [AllowEmptyString()]
         [string]$Json,
 
-        [ValidateScript({ Test-Path -Path $_ -PathType Leaf })]
+        [ValidateScript({ Test-Path -LiteralPath $_ -PathType Leaf })]
         [string]$SchemaPath = (Join-Path $PSScriptRoot '..\..\Config\settings.schema.json')
     )
 

@@ -33,25 +33,28 @@ function Read-ProgressRecordConfig {
 
     $lastValidPath = [System.IO.Path]::ChangeExtension($Path, '.last-valid.json')
 
-    if (Test-Path -Path $Path -PathType Leaf) {
-        $json = Get-Content -Path $Path -Raw -ErrorAction Stop
-        if ($null -eq $json) { $json = '' }
-
-        if (Test-ProgressRecordConfig -Json $json -SchemaPath $SchemaPath) {
-            $config = $json | ConvertFrom-Json
-            $script:LastValidConfig = $config
-            try {
-                Set-Content -Path $lastValidPath -Value $json -NoNewline -ErrorAction Stop
-            }
-            catch {
-                Write-Warning "Config: could not save the last valid copy to ${lastValidPath}: $($_.Exception.Message)"
-            }
-            return $config
+    $json = $null
+    if (Test-Path -LiteralPath $Path -PathType Leaf) {
+        try {
+            $json = Get-Content -LiteralPath $Path -Raw -ErrorAction Stop
+            if ($null -eq $json) { $json = '' }
         }
-        Write-Warning "Config: $Path is not valid, see the warnings above"
+        catch {
+            Write-Warning "Config: could not read ${Path}: $($_.Exception.Message)"
+        }
     }
     else {
         Write-Warning "Config: $Path was not found"
+    }
+
+    if ($null -ne $json) {
+        if (Test-ProgressRecordConfig -Json $json -SchemaPath $SchemaPath) {
+            $config = $json | ConvertFrom-Json
+            $script:LastValidConfig = $config
+            Save-LastValidConfig -Json $json -Path $lastValidPath
+            return $config
+        }
+        Write-Warning "Config: $Path is not valid, see the warnings above"
     }
 
     if ($script:LastValidConfig) {
@@ -59,8 +62,8 @@ function Read-ProgressRecordConfig {
         return $script:LastValidConfig
     }
 
-    if (Test-Path -Path $lastValidPath -PathType Leaf) {
-        $json = Get-Content -Path $lastValidPath -Raw
+    if (Test-Path -LiteralPath $lastValidPath -PathType Leaf) {
+        $json = Get-Content -LiteralPath $lastValidPath -Raw -ErrorAction SilentlyContinue
         if ($json -and (Test-ProgressRecordConfig -Json $json -SchemaPath $SchemaPath)) {
             Write-Warning "Config: using the last valid copy $lastValidPath"
             $script:LastValidConfig = $json | ConvertFrom-Json

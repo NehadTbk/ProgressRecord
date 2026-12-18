@@ -56,6 +56,8 @@ function Invoke-RuleAction {
     try {
         # Inside the action, every error stops it and lands in the catch below
         $ErrorActionPreference = 'Stop'
+        # A program that ends with an error code (like shutdown.exe) also counts as failed
+        $PSNativeCommandUseErrorActionPreference = $true
         & $scriptBlock $State | Out-Null
         Write-ProgressRecordLog -Source $source -Message "$step done"
         $true

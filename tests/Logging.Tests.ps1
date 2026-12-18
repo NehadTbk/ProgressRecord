@@ -84,6 +84,49 @@ Describe 'Write-ProgressRecordLog' {
         Write-ProgressRecordLog -Source 'Test' -Message 'hello'
         $oldFile | Should -Not -Exist
     }
+
+    It 'keeps an entry with line breaks on one line' {
+        Write-ProgressRecordLog -Source 'Test' -Message "first`nsecond" -Data @{ Error = "a`r`nb" }
+        $lines = Get-Content -Path $logFile
+        $lines | Should -HaveCount 1
+        $lines | Should -Match 'first\\nsecond Error=a\\r\\nb$'
+    }
+
+    It 'does not throw when warnings are set to stop' {
+        { Write-ProgressRecordLog -Level Error -Source 'Test' -Message 'boom' -WarningAction Stop 3>$null } | Should -Not -Throw
+        Get-Content -Path $logFile | Should -Match '\[Error\] \[Test\] boom'
+    }
+
+    It 'writes to a log folder with square brackets in its name' {
+        $script:ProgressRecordLogFolder = Join-Path $TestDrive 'logs[1]'
+        Write-ProgressRecordLog -Source 'Test' -Message 'hello'
+        Get-ChildItem -LiteralPath $script:ProgressRecordLogFolder -Filter '*.log' | Should -HaveCount 1
+    }
+
+    It 'cleans up every log folder it writes to' {
+        Write-ProgressRecordLog -Source 'Test' -Message 'first folder'
+
+        $secondFolder = Join-Path $TestDrive ([guid]::NewGuid())
+        $null = New-Item -Path $secondFolder -ItemType Directory
+        $oldFile = Join-Path $secondFolder 'ProgressRecord_2000-01-01.log'
+        Set-Content -Path $oldFile -Value 'old'
+        (Get-Item $oldFile).LastWriteTime = [datetime]::Now.AddDays(-30)
+
+        Write-ProgressRecordLog -Source 'Test' -Message 'second folder' -LogFolder $secondFolder
+        $oldFile | Should -Not -Exist
+    }
+
+    It 'removes no old log files in a dry run' {
+        $null = New-Item -Path $logFolder -ItemType Directory
+        $oldFile = Join-Path $logFolder 'ProgressRecord_2000-01-01.log'
+        Set-Content -Path $oldFile -Value 'old'
+        (Get-Item $oldFile).LastWriteTime = [datetime]::Now.AddDays(-30)
+
+        $WhatIfPreference = $true
+        Write-ProgressRecordLog -Source 'Test' -Message 'dry run'
+        $oldFile | Should -Exist
+        $logFile | Should -Exist
+    }
 }
 
 Describe 'Clear-ProgressRecordLog' {
@@ -110,6 +153,18 @@ Describe 'Clear-ProgressRecordLog' {
     It 'removes nothing with -WhatIf' {
         Clear-ProgressRecordLog -LogFolder $logFolder -Days 14 -WhatIf
         $oldLog | Should -Exist
+    }
+
+    It 'removes an old file with square brackets and not a newer file with a similar name' {
+        $bracketLog = Join-Path $logFolder 'ProgressRecord_[1].log'
+        $similarLog = Join-Path $logFolder 'ProgressRecord_1.log'
+        Set-Content -LiteralPath $bracketLog -Value 'old'
+        Set-Content -LiteralPath $similarLog -Value 'new'
+        (Get-Item -LiteralPath $bracketLog).LastWriteTime = [datetime]::Now.AddDays(-20)
+
+        Clear-ProgressRecordLog -LogFolder $logFolder -Days 14
+        Test-Path -LiteralPath $bracketLog | Should -BeFalse
+        Test-Path -LiteralPath $similarLog | Should -BeTrue
     }
 }
 
@@ -148,5 +203,25 @@ Describe 'Invoke-Safely' {
             Invoke-Safely -Source 'Test' -ScriptBlock $work -Default 'failed' -WarningAction SilentlyContinue
         }
         $results | Should -Be 'failed', 'second works'
+    }
+
+    It 'returns only the default when the work fails after giving some output' {
+        $result = Invoke-Safely -Source 'Test' -ScriptBlock { 'partial'; throw 'boom' } -Default 'failed' -WarningAction SilentlyContinue
+        $result | Should -Be 'failed'
+        $result | Should -HaveCount 1
+    }
+
+    It 'passes on every output object when the work succeeds' {
+        $result = Invoke-Safely -Source 'Test' -ScriptBlock { 1; 2; 3 }
+        $result | Should -Be 1, 2, 3
+    }
+
+    It 'returns nothing when the work succeeds without output' {
+        @(Invoke-Safely -Source 'Test' -ScriptBlock { $null = 1 }) | Should -HaveCount 0
+    }
+
+    It 'counts a program that ends with an error code as a failure' {
+        $result = Invoke-Safely -Source 'Test' -ScriptBlock { cmd.exe /c exit 3 } -Default 'failed' -WarningAction SilentlyContinue
+        $result | Should -Be 'failed'
     }
 }

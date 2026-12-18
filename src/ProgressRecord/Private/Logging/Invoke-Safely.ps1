@@ -9,8 +9,9 @@ function Invoke-Safely {
 
         - Success: returns what the script block returns.
         - Failure: logs the error with its source, message and line number, and returns
-          -Default. Errors that would normally only print a message also count as a
-          failure, so half-finished work is never treated as done.
+          only -Default, never part of the output. Errors that would normally only print
+          a message, and programs that end with an error code, also count as a failure,
+          so half-finished work is never treated as done.
 
     .PARAMETER Source
         Where the work belongs, for example 'Adapter Bits' or 'PR-VM01'. Used in the log.
@@ -36,15 +37,25 @@ function Invoke-Safely {
         [object]$Default = $null
     )
 
+    # Output is held back until the work has finished, so a failure never passes on
+    # a half result next to the default
+    $output = [System.Collections.Generic.List[object]]::new()
+
     try {
         # Inside the work, every error stops it and lands in the catch below
         $ErrorActionPreference = 'Stop'
-        & $ScriptBlock
+        # A program that ends with an error code also counts as failed
+        $PSNativeCommandUseErrorActionPreference = $true
+        & $ScriptBlock | ForEach-Object { $output.Add($_) }
     }
     catch {
         $line = $_.InvocationInfo.ScriptLineNumber
         $where = if ($line) { " (line $line)" } else { '' }
         Write-ProgressRecordLog -Level Error -Source $Source -Message "$($_.Exception.Message)$where"
-        $Default
+        return $Default
+    }
+
+    foreach ($item in $output) {
+        $item
     }
 }
