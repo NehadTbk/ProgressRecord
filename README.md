@@ -3,3 +3,54 @@
 [![CI](https://github.com/NehadTbk/ProgressRecord/actions/workflows/ci.yml/badge.svg?branch=dev)](https://github.com/NehadTbk/ProgressRecord/actions/workflows/ci.yml)
 
 ProgressRecord is a PowerShell automation tool for Windows that tracks downloads and installs, runs automations like auto-shutdown, and shows live progress on a physical status touch display.
+
+> **Status:** in development. The project structure, tests and CI are set up. The module itself is being built step by step, so there is nothing to install or run yet.
+
+## What it will do
+
+- Follow downloads on several PCs from one central PC through PowerShell Remoting, with rules per PC group in a JSON config
+- Download sources: BITS, Steam and Windows Update (through Delivery Optimization)
+- Automations: shut down when everything is done, keep a PC awake while it downloads, pause during a game or call, warn on low disk space
+- Show live progress on an ESP32 touch display and on a virtual display (WinForms), with pause, resume and cancel buttons
+
+## Requirements
+
+- Windows 10 or 11
+- PowerShell 7.4 or newer
+- Pester 5 or newer and PSScriptAnalyzer, for development
+
+## Project structure
+
+| Folder | What is in it |
+|---|---|
+| `src/ProgressRecord` | The PowerShell module (`Public` for exported functions, `Private` for adapters, rules and display code) |
+| `tests` | Pester tests |
+| `config` | Example config files (your own `settings.json` stays out of Git) |
+| `firmware` | Arduino code for the ESP32 display |
+| `docs` | Documentation |
+| `.github/workflows` | The CI workflow |
+
+## Development
+
+Set up a new PC with the setup script. It installs PowerShell 7, Git, VS Code, Arduino IDE 2, Pester and PSScriptAnalyzer:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\Setup-DevEnvironment.ps1
+```
+
+Run the code checks and the tests from the repo folder:
+
+```powershell
+'src', 'tests' | ForEach-Object { Invoke-ScriptAnalyzer -Path $_ -Recurse -Settings .\PSScriptAnalyzerSettings.psd1 }
+Invoke-Pester .\tests
+```
+
+## CI and code review
+
+- Every push and pull request to `dev` and `main` runs PSScriptAnalyzer and the Pester tests on GitHub Actions. The badge at the top shows the result for `dev`.
+- Pull requests get an automatic code review from Gemini Code Assist. Comment `/gemini review` on a pull request to ask for a new review.
+
+## Branches
+
+- `dev`: all work happens here
+- `main`: only finished and tested parts
