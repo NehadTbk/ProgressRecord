@@ -49,6 +49,20 @@ function Update-SessionPath {
     $env:Path = "$machinePath;$userPath"
 }
 
+function Set-UserExecutionPolicy {
+    # Running this script with -ExecutionPolicy Bypass sets a Process policy, which wins
+    # over CurrentUser. Set-ExecutionPolicy still saves the CurrentUser value but then
+    # throws an "overridden" error. That error is expected, every other error is not.
+    try {
+        Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser -Force
+    }
+    catch {
+        if ($_.FullyQualifiedErrorId -notlike 'ExecutionPolicyOverride*') {
+            throw
+        }
+    }
+}
+
 if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
     throw 'winget was not found. Install or update "App Installer" from the Microsoft Store and run this script again.'
 }
@@ -67,15 +81,39 @@ if (-not $pwsh) {
     throw 'PowerShell 7 was installed but pwsh is not found yet. Open a new window and run this script again.'
 }
 
+# An older PowerShell 7 counts as installed for winget, but the module needs 7.4 or newer
+$minimumVersion = [version]'7.4'
+$pwshVersion = [version](& $pwsh.Source -NoProfile -Command '$PSVersionTable.PSVersion.ToString()')
+if ($pwshVersion -lt $minimumVersion) {
+    Write-Host "  PowerShell $pwshVersion is too old, upgrading..." -ForegroundColor Cyan
+    winget upgrade --id Microsoft.PowerShell --exact --source winget --accept-package-agreements --accept-source-agreements
+    $pwshVersion = [version](& $pwsh.Source -NoProfile -Command '$PSVersionTable.PSVersion.ToString()')
+    if ($pwshVersion -lt $minimumVersion) {
+        throw "PowerShell $minimumVersion or newer is needed, but $pwshVersion is installed. Upgrade it and run this script again."
+    }
+}
+
 Write-Host "`n2. Execution policy" -ForegroundColor Yellow
 # 5.1 and 7 keep this setting in different places, so set it in both
-Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser -Force
-& $pwsh.Source -NoProfile -Command 'Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser -Force'
+Set-UserExecutionPolicy
+& $pwsh.Source -NoProfile -Command @'
+    $ErrorActionPreference = 'Stop'
+    try {
+        Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser -Force
+    }
+    catch {
+        if ($_.FullyQualifiedErrorId -notlike 'ExecutionPolicyOverride*') { throw }
+    }
+'@
+if ($LASTEXITCODE -ne 0) {
+    throw 'Setting the execution policy in PowerShell 7 failed, see the error above.'
+}
 Write-Host '  Set to RemoteSigned for your user' -ForegroundColor DarkGray
 
 Write-Host "`n3. PowerShell modules" -ForegroundColor Yellow
 # Installed through pwsh so they end up in the PowerShell 7 module folder
 & $pwsh.Source -NoProfile -Command @'
+    $ErrorActionPreference = 'Stop'
     Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
     if (-not (Get-Module Pester -ListAvailable | Where-Object Version -ge '5.0.0')) {
         Install-Module -Name Pester -Scope CurrentUser -Force -SkipPublisherCheck
@@ -94,8 +132,12 @@ if ($LASTEXITCODE -ne 0) {
 
 Write-Host "`n4. VS Code extensions" -ForegroundColor Yellow
 if (Get-Command code -ErrorAction SilentlyContinue) {
-    foreach ($extension in 'ms-vscode.powershell', 'pspester.pester-test') {
-        code --install-extension $extension --force
+    $failed = foreach ($extension in 'ms-vscode.powershell', 'pspester.pester-test') {
+        code --install-extension $extension --force | Write-Host
+        if ($LASTEXITCODE -ne 0) { $extension }
+    }
+    if ($failed) {
+        throw "Could not install the VS Code extension(s): $($failed -join ', '). See the error above."
     }
 }
 else {

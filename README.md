@@ -48,7 +48,7 @@ Invoke-Pester .\tests
 ## CI and code review
 
 - Every push and pull request to `dev` and `main` runs PSScriptAnalyzer and the Pester tests on GitHub Actions. The badge at the top shows the result for `dev`.
-- Pull requests get an automatic code review from CodeRabbit. Comment `@coderabbitai review` on a pull request to ask for a new review.
+- Pull requests can get a code review from CodeRabbit. Comment `@coderabbitai review` on a pull request to ask for one.
 
 ## Branches
 
