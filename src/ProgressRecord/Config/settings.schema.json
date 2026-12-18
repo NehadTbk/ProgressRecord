@@ -1,0 +1,158 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ProgressRecord settings",
+  "description": "All settings of the ProgressRecord agent: timing, PC groups with their rules, and the PCs to follow.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["Agent", "Groups", "Computers"],
+  "properties": {
+    "Agent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["DryRun", "LocalIntervalSeconds", "RemoteIntervalSeconds"],
+      "properties": {
+        "DryRun": {
+          "description": "Only log what the rules would do, change nothing.",
+          "type": "boolean"
+        },
+        "LocalIntervalSeconds": {
+          "description": "Seconds between two reads of Central-PC.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        },
+        "RemoteIntervalSeconds": {
+          "description": "Seconds between two reads of the other PCs.",
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 5
+        }
+      }
+    },
+    "Groups": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/group" }
+    },
+    "Computers": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/computer" }
+    }
+  },
+  "$defs": {
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 50,
+      "pattern": "\\S"
+    },
+    "group": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["Name", "Rules"],
+      "properties": {
+        "Name": { "$ref": "#/$defs/name" },
+        "Rules": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["ShutdownWhenDone", "KeepAwake", "LowDiskSpace", "PauseOnGameOrCall"],
+          "properties": {
+            "ShutdownWhenDone": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["Enabled", "Action", "CountdownSeconds", "DiskQuietMinutes", "OnFailure", "WhenSignedIn"],
+              "properties": {
+                "Enabled": { "type": "boolean" },
+                "Action": {
+                  "description": "What to do when every download on the PC is done.",
+                  "enum": ["Shutdown", "Sleep"]
+                },
+                "CountdownSeconds": {
+                  "description": "Countdown on the display before the PC shuts down. Cancel stops it.",
+                  "type": "integer",
+                  "minimum": 10,
+                  "maximum": 600
+                },
+                "DiskQuietMinutes": {
+                  "description": "Minutes the disk must be quiet first, so no install gets cut off.",
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 60
+                },
+                "OnFailure": {
+                  "description": "What to do when a download failed.",
+                  "enum": ["StayOn", "Shutdown"]
+                },
+                "WhenSignedIn": {
+                  "description": "What to do on another PC when someone is signed in.",
+                  "enum": ["Skip", "Warn"]
+                }
+              }
+            },
+            "KeepAwake": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["Enabled"],
+              "properties": {
+                "Enabled": { "type": "boolean" }
+              }
+            },
+            "LowDiskSpace": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["Enabled", "MinFreeGB"],
+              "properties": {
+                "Enabled": { "type": "boolean" },
+                "MinFreeGB": {
+                  "description": "Pause and warn below this much free space.",
+                  "type": "number",
+                  "minimum": 1,
+                  "maximum": 1000
+                }
+              }
+            },
+            "PauseOnGameOrCall": {
+              "description": "Only works on the central PC.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["Enabled", "GameProcesses", "IgnoreSteamAppIds"],
+              "properties": {
+                "Enabled": { "type": "boolean" },
+                "GameProcesses": {
+                  "description": "Process names of games while playing, not their launchers.",
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": { "$ref": "#/$defs/name" }
+                },
+                "IgnoreSteamAppIds": {
+                  "description": "Steam app IDs that are not games, like Wallpaper Engine and SteamVR.",
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": { "type": "integer", "minimum": 1 }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "computer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["Name", "Group"],
+      "properties": {
+        "Name": {
+          "description": "Computer name, as used for remoting.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,14}$"
+        },
+        "Group": { "$ref": "#/$defs/name" },
+        "IsCentral": {
+          "description": "True for the PC the agent and the displays run on.",
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}
