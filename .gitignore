@@ -1,5 +1,6 @@
 # personal config and logs
 config/settings.json
+config/settings.last-valid.json
 *.log
 # Arduino build output
 firmware/**/build/

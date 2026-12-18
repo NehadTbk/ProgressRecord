@@ -26,6 +26,11 @@
           "type": "integer",
           "minimum": 2,
           "maximum": 5
+        },
+        "LogFolder": {
+          "description": "Folder for the log files. Leave it out to use %LOCALAPPDATA%\\ProgressRecord\\logs.",
+          "type": "string",
+          "minLength": 1
         }
       }
     },

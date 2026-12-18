@@ -7,7 +7,7 @@ function Invoke-RuleAction {
         A rule's action is never called directly, always through this function:
 
         - With -WhatIf (dry run) it only reports what it would do and changes nothing.
-        - An action that fails is caught and written as a warning, so one broken rule
+        - An action that fails is caught and logged as an error, so one broken rule
           never stops the agent. Errors that would normally only print a message also
           count as a failure.
         - Whatever the action outputs is thrown away. The function only returns $true
@@ -46,7 +46,10 @@ function Invoke-RuleAction {
         return $false
     }
 
-    if (-not $PSCmdlet.ShouldProcess("rule $($Rule.Name)", "Run $step")) {
+    $source = "Rule $($Rule.Name)"
+
+    if (-not $PSCmdlet.ShouldProcess($source, "Run $step")) {
+        Write-ProgressRecordLog -Source $source -Message "Dry run, would run $step"
         return $false
     }
 
@@ -54,10 +57,11 @@ function Invoke-RuleAction {
         # Inside the action, every error stops it and lands in the catch below
         $ErrorActionPreference = 'Stop'
         & $scriptBlock $State | Out-Null
+        Write-ProgressRecordLog -Source $source -Message "$step done"
         $true
     }
     catch {
-        Write-Warning "Rule $($Rule.Name): $step failed: $($_.Exception.Message)"
+        Write-ProgressRecordLog -Level Error -Source $source -Message "$step failed: $($_.Exception.Message)"
         $false
     }
 }

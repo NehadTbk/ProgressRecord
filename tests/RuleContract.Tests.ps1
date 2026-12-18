@@ -6,6 +6,11 @@ BeforeAll {
     $ruleFolder = "$PSScriptRoot\..\src\ProgressRecord\Private\Rules"
     . "$ruleFolder\Test-RuleContract.ps1"
     . "$ruleFolder\Invoke-RuleAction.ps1"
+    . "$PSScriptRoot\..\src\ProgressRecord\Private\Logging\Write-ProgressRecordLog.ps1"
+    . "$PSScriptRoot\..\src\ProgressRecord\Private\Logging\Clear-ProgressRecordLog.ps1"
+
+    # Keep the log of these tests out of the real log folder
+    $script:ProgressRecordLogFolder = Join-Path $TestDrive 'logs'
 
     # A full rule that follows the contract. The action and revert write into the
     # state, so a test can see whether they ran.
@@ -129,7 +134,7 @@ Describe 'Invoke-RuleAction' {
         { Invoke-RuleAction -Rule $rule -State $state -WarningAction SilentlyContinue } | Should -Not -Throw
         Invoke-RuleAction -Rule $rule -State $state -WarningVariable warnings -WarningAction SilentlyContinue |
             Should -BeFalse
-        $warnings -join "`n" | Should -Match 'Rule Example: Action failed: disk not found'
+        $warnings -join "`n" | Should -Match 'ERROR \[Rule Example\] Action failed: disk not found'
     }
 
     It 'counts an error that only prints a message as a failure' {
