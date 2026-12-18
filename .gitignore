@@ -8,3 +8,5 @@ firmware/**/build/
 CLAUDE.md
 CLAUDE.local.md
 .mcp.json
+# Pester test results (CI writes these)
+testResults.xml
