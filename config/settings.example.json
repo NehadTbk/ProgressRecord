@@ -1,0 +1,70 @@
+{
+  "Agent": {
+    "DryRun": true,
+    "LocalIntervalSeconds": 1,
+    "RemoteIntervalSeconds": 3
+  },
+  "Groups": [
+    {
+      "Name": "Central",
+      "Rules": {
+        "ShutdownWhenDone": {
+          "Enabled": false,
+          "Action": "Shutdown",
+          "CountdownSeconds": 60,
+          "DiskQuietMinutes": 3,
+          "OnFailure": "StayOn",
+          "WhenSignedIn": "Warn"
+        },
+        "KeepAwake": {
+          "Enabled": true
+        },
+        "LowDiskSpace": {
+          "Enabled": true,
+          "MinFreeGB": 10
+        },
+        "PauseOnGameOrCall": {
+          "Enabled": true,
+          "GameProcesses": ["VALORANT-Win64-Shipping", "League of Legends", "t6zm"],
+          "IgnoreSteamAppIds": [431960, 250820]
+        }
+      }
+    },
+    {
+      "Name": "Classroom",
+      "Rules": {
+        "ShutdownWhenDone": {
+          "Enabled": true,
+          "Action": "Shutdown",
+          "CountdownSeconds": 60,
+          "DiskQuietMinutes": 3,
+          "OnFailure": "StayOn",
+          "WhenSignedIn": "Skip"
+        },
+        "KeepAwake": {
+          "Enabled": true
+        },
+        "LowDiskSpace": {
+          "Enabled": true,
+          "MinFreeGB": 10
+        },
+        "PauseOnGameOrCall": {
+          "Enabled": false,
+          "GameProcesses": [],
+          "IgnoreSteamAppIds": []
+        }
+      }
+    }
+  ],
+  "Computers": [
+    {
+      "Name": "Central-PC",
+      "Group": "Central",
+      "IsCentral": true
+    },
+    {
+      "Name": "PR-VM01",
+      "Group": "Classroom"
+    }
+  ]
+}
