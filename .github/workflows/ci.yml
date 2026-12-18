@@ -1,0 +1,63 @@
+# Runs the code checks and the Pester tests on every push and pull request.
+# A red cross on a commit means one of the two steps below failed.
+name: CI
+
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+    branches: [dev, main]
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Analyze and test
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v6
+
+      - name: Install Pester and PSScriptAnalyzer
+        run: |
+          Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
+          Install-Module -Name Pester -MinimumVersion 5.0.0 -Scope CurrentUser -Force -SkipPublisherCheck
+          Install-Module -Name PSScriptAnalyzer -Scope CurrentUser -Force
+          Get-Module Pester, PSScriptAnalyzer -ListAvailable |
+              Sort-Object Name, Version -Descending |
+              Group-Object Name |
+              ForEach-Object { '{0} {1}' -f $_.Name, $_.Group[0].Version }
+
+      - name: Run PSScriptAnalyzer
+        run: |
+          # Only the module and the tests. Setup-DevEnvironment.ps1 is a console
+          # script for a new PC and uses Write-Host on purpose.
+          $findings = foreach ($folder in 'src', 'tests') {
+              Invoke-ScriptAnalyzer -Path $folder -Recurse -Settings ./PSScriptAnalyzerSettings.psd1
+          }
+          if ($findings) {
+              $findings | Format-Table RuleName, Severity, ScriptName, Line, Message -AutoSize -Wrap
+              throw "PSScriptAnalyzer found $(@($findings).Count) problem(s)"
+          }
+          'No PSScriptAnalyzer findings'
+
+      - name: Run Pester tests
+        run: |
+          $config = New-PesterConfiguration
+          $config.Run.Path = './tests'
+          $config.Run.Exit = $true
+          $config.Output.Verbosity = 'Detailed'
+          $config.TestResult.Enabled = $true
+          $config.TestResult.OutputFormat = 'NUnitXml'
+          $config.TestResult.OutputPath = 'testResults.xml'
+          Invoke-Pester -Configuration $config
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-results
+          path: testResults.xml
