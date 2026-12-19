@@ -111,7 +111,7 @@ Describe 'Test-AdapterContract' {
 Describe 'New-ProgressItem' {
     Context 'required fields' {
         It 'builds an item with only the required fields' {
-            $item = New-ProgressItem -Status Downloading -BytesDone 100 -Speed 10 -IsDone $false
+            $item = New-ProgressItem -Id 'job1' -Source 'Test' -Status Downloading -BytesDone 100 -Speed 10 -IsDone $false
             $item.Status | Should -Be 'Downloading'
             $item.BytesDone | Should -Be 100
             $item.Speed | Should -Be 10
@@ -121,50 +121,64 @@ Describe 'New-ProgressItem' {
         }
 
         It 'marks the item with its type name' {
-            $item = New-ProgressItem -Status Done -BytesDone 100 -Speed 0 -IsDone $true
+            $item = New-ProgressItem -Id 'job1' -Source 'Test' -Status Done -BytesDone 100 -Speed 0 -IsDone $true
             $item.PSObject.TypeNames | Should -Contain 'ProgressRecord.ProgressItem'
         }
 
+        It 'keeps the id and the source' {
+            $item = New-ProgressItem -Id 'job1' -Source 'Test' -Status Downloading -BytesDone 0 -Speed 0 -IsDone $false
+            $item.Id | Should -Be 'job1'
+            $item.Source | Should -Be 'Test'
+        }
+
+        It 'refuses an empty id' {
+            { New-ProgressItem -Id '' -Source 'Test' -Status Downloading -BytesDone 0 -Speed 0 -IsDone $false } | Should -Throw
+        }
+
+        It 'refuses an empty source' {
+            { New-ProgressItem -Id 'job1' -Source '' -Status Downloading -BytesDone 0 -Speed 0 -IsDone $false } | Should -Throw
+        }
+
         It 'refuses an unknown status' {
-            { New-ProgressItem -Status Busy -BytesDone 0 -Speed 0 -IsDone $false } | Should -Throw
+            { New-ProgressItem -Id 'job1' -Source 'Test' -Status Busy -BytesDone 0 -Speed 0 -IsDone $false } | Should -Throw
         }
 
         It 'refuses negative bytes' {
-            { New-ProgressItem -Status Downloading -BytesDone -1 -Speed 0 -IsDone $false } | Should -Throw
+            { New-ProgressItem -Id 'job1' -Source 'Test' -Status Downloading -BytesDone -1 -Speed 0 -IsDone $false } | Should -Throw
         }
 
         It 'refuses a negative speed' {
-            { New-ProgressItem -Status Downloading -BytesDone 0 -Speed -5 -IsDone $false } | Should -Throw
+            { New-ProgressItem -Id 'job1' -Source 'Test' -Status Downloading -BytesDone 0 -Speed -5 -IsDone $false } | Should -Throw
         }
     }
 
     Context 'optional fields' {
         It 'works out the percentage from BytesTotal' {
-            $item = New-ProgressItem -Status Downloading -BytesDone 25 -Speed 1 -IsDone $false -BytesTotal 200
+            $item = New-ProgressItem -Id 'job1' -Source 'Test' -Status Downloading -BytesDone 25 -Speed 1 -IsDone $false -BytesTotal 200
             $item.Percent | Should -Be 12.5
         }
 
         It 'keeps a given percentage' {
-            $item = New-ProgressItem -Status Downloading -BytesDone 25 -Speed 1 -IsDone $false -BytesTotal 200 -Percent 40
+            $item = New-ProgressItem -Id 'job1' -Source 'Test' -Status Downloading -BytesDone 25 -Speed 1 -IsDone $false -BytesTotal 200 -Percent 40
             $item.Percent | Should -Be 40
         }
 
         It 'never goes above 100 percent' {
-            $item = New-ProgressItem -Status Done -BytesDone 210 -Speed 0 -IsDone $true -BytesTotal 200
+            $item = New-ProgressItem -Id 'job1' -Source 'Test' -Status Done -BytesDone 210 -Speed 0 -IsDone $true -BytesTotal 200
             $item.Percent | Should -Be 100
         }
 
         It 'leaves the percentage empty when the total is 0' {
-            $item = New-ProgressItem -Status Waiting -BytesDone 0 -Speed 0 -IsDone $false -BytesTotal 0
+            $item = New-ProgressItem -Id 'job1' -Source 'Test' -Status Waiting -BytesDone 0 -Speed 0 -IsDone $false -BytesTotal 0
             $item.Percent | Should -BeNullOrEmpty
         }
 
         It 'refuses a percentage above 100' {
-            { New-ProgressItem -Status Downloading -BytesDone 0 -Speed 0 -IsDone $false -Percent 101 } | Should -Throw
+            { New-ProgressItem -Id 'job1' -Source 'Test' -Status Downloading -BytesDone 0 -Speed 0 -IsDone $false -Percent 101 } | Should -Throw
         }
 
         It 'keeps the name and time left' {
-            $item = New-ProgressItem -Status Downloading -BytesDone 0 -Speed 0 -IsDone $false -Name 'Update.cab' -TimeLeft ([timespan]::FromMinutes(3))
+            $item = New-ProgressItem -Id 'job1' -Source 'Test' -Status Downloading -BytesDone 0 -Speed 0 -IsDone $false -Name 'Update.cab' -TimeLeft ([timespan]::FromMinutes(3))
             $item.Name | Should -Be 'Update.cab'
             $item.TimeLeft.TotalMinutes | Should -Be 3
         }
