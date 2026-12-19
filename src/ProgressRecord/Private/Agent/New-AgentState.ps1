@@ -1,0 +1,109 @@
+function New-AgentState {
+    <#
+    .SYNOPSIS
+        Builds the state of the PC from one round: speeds, downloads and the focus download.
+
+    .DESCRIPTION
+        The state is what the displays show and what the rules read (M5). It holds:
+
+        - Time       when the round ran
+        - NetMbps, PeakMbps, DiskMBps, Buffer
+                     from the collector
+        - Items      every progress item of every adapter
+        - Focus      the download the display shows and the buttons act on
+        - Status     idle, waiting, downloading, paused, done or failed (from Focus)
+        - TimeLeft   time left of Focus, or $null
+        - Actions    the buttons that make sense now: what the focus adapter supports
+                     and what fits the status (no Pause on a paused download)
+        - DryRun     true when actions are only logged
+
+        The focus download is the unfinished one with the most bytes left. A download
+        with an unknown size comes after the ones with a known size. When nothing is
+        unfinished, a failed download comes before a finished one, so an error stays
+        visible.
+
+    .PARAMETER Collector
+        The collector, updated for this round.
+
+    .PARAMETER Items
+        The progress items of every adapter.
+
+    .PARAMETER Adapters
+        The adapters, used to look up what the focus download supports.
+
+    .PARAMETER DryRun
+        Whether the agent runs in dry run mode.
+
+    .EXAMPLE
+        $state = New-AgentState -Collector $collector -Items $items -Adapters $adapters
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
+        Justification = 'Only builds an object in memory, changes nothing on the system')]
+    [CmdletBinding()]
+    [OutputType([System.Collections.Specialized.OrderedDictionary])]
+    param(
+        [Parameter(Mandatory)]
+        [System.Collections.IDictionary]$Collector,
+
+        [AllowEmptyCollection()]
+        [object[]]$Items = @(),
+
+        [AllowEmptyCollection()]
+        [object[]]$Adapters = @(),
+
+        [switch]$DryRun
+    )
+
+    $items = @($Items | Where-Object { $null -ne $_ })
+
+    $unfinished = @($items | Where-Object { $_.Status -in 'Downloading', 'Waiting', 'Paused' })
+    $focus = if ($unfinished) {
+        $unfinished |
+            Sort-Object -Property @{ Expression = { $null -ne $_.BytesTotal }; Descending = $true },
+            @{ Expression = { if ($null -ne $_.BytesTotal) { $_.BytesTotal - $_.BytesDone } else { 0 } }; Descending = $true } |
+            Select-Object -First 1
+    }
+    else {
+        @($items | Where-Object Status -EQ 'Failed') + @($items | Where-Object Status -EQ 'Done') | Select-Object -First 1
+    }
+
+    $status = if ($focus) { $focus.Status.ToLowerInvariant() } else { 'idle' }
+
+    $timeLeft = $null
+    if ($focus -and $focus.Status -eq 'Downloading') {
+        if ($null -ne $focus.TimeLeft) {
+            $timeLeft = $focus.TimeLeft
+        }
+        elseif ($null -ne $focus.BytesTotal) {
+            $timeLeft = Get-TimeLeft -Collector $Collector -BytesLeft ([math]::Max(0, $focus.BytesTotal - $focus.BytesDone))
+        }
+    }
+
+    $actions = @()
+    if ($focus) {
+        $adapter = $Adapters | Where-Object { $_.Name -eq $focus.Source } | Select-Object -First 1
+        $fits = switch ($focus.Status) {
+            'Downloading' { 'Pause', 'Cancel' }
+            'Waiting' { 'Pause', 'Cancel' }
+            'Paused' { 'Resume', 'Cancel' }
+            default { @() }
+        }
+        if ($adapter) {
+            $actions = @($fits | Where-Object { $_ -in @($adapter.Supports) })
+        }
+    }
+
+    [ordered]@{
+        Time     = Get-Date
+        NetMbps  = $Collector.NetMbps
+        PeakMbps = $Collector.Peak
+        DiskMBps = $Collector.DiskMBps
+        Buffer   = @($Collector.Buffer)
+        Items    = $items
+        Focus    = $focus
+        Status   = $status
+        TimeLeft = $timeLeft
+        Actions  = $actions
+        DryRun   = [bool]$DryRun
+    }
+}

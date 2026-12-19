@@ -1,0 +1,316 @@
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', '',
+    Justification = 'Pester shares variables from BeforeEach with the It blocks')]
+param()
+
+BeforeAll {
+    $moduleFolder = "$PSScriptRoot\..\src\ProgressRecord"
+    Get-ChildItem -Path "$moduleFolder\Private", "$moduleFolder\Public" -Filter *.ps1 -Recurse |
+        ForEach-Object { . $_.FullName }
+
+    # A collector that doesn't touch CIM
+    function Get-TestCollector {
+        @{
+            Session        = $null
+            OwnsSession    = $false
+            ExcludeAdapter = @()
+            Buffer         = [System.Collections.Generic.Queue[double]]::new()
+            Peak           = 0.0
+            NetMbps        = 0.0
+            DiskMBps       = 0.0
+        }
+    }
+
+    # A fake adapter that returns the given items and remembers the actions it got
+    function Get-TestAdapter {
+        param([object[]]$Items = @(), [string]$Name = 'Fake')
+        $calls = [System.Collections.Generic.List[string]]::new()
+        $list = $Items
+        @{
+            Name        = $Name
+            Supports    = @('Pause', 'Resume', 'Cancel')
+            GetProgress = { $list }.GetNewClosure()
+            Pause       = { param($Id) $calls.Add("Pause $Id"); $true }.GetNewClosure()
+            Resume      = { param($Id) $calls.Add("Resume $Id"); $true }.GetNewClosure()
+            Cancel      = { param($Id) $calls.Add("Cancel $Id"); $true }.GetNewClosure()
+            Calls       = $calls
+        }
+    }
+
+    # A display that keeps the lines it gets and hands out the given commands once
+    function Get-TestDisplay {
+        param([string[]]$Commands = @())
+        $lines = [System.Collections.Generic.List[string]]::new()
+        $queue = [System.Collections.Generic.Queue[string]]::new()
+        foreach ($c in $Commands) { $queue.Enqueue($c) }
+        @{
+            Name    = 'Test'
+            Send    = { param($Line) $lines.Add($Line) }.GetNewClosure()
+            Receive = { while ($queue.Count) { $queue.Dequeue() } }.GetNewClosure()
+            Lines   = $lines
+        }
+    }
+
+    function Get-TestItem {
+        param(
+            [string]$Id = 'job1',
+            [string]$Status = 'Downloading',
+            [long]$Done = 100,
+            [object]$Total = 1000,
+            [string]$Source = 'Fake'
+        )
+        $item = @{ Id = $Id; Source = $Source; Status = $Status; BytesDone = $Done; Speed = 0; IsDone = ($Status -eq 'Done') }
+        if ($null -ne $Total) { $item.BytesTotal = [long]$Total }
+        New-ProgressItem @item
+    }
+}
+
+Describe 'New-AgentState' {
+    BeforeEach {
+        $collector = Get-TestCollector
+        $adapter = Get-TestAdapter
+    }
+
+    It 'is idle without downloads' {
+        $state = New-AgentState -Collector $collector -Items @() -Adapters @($adapter)
+        $state.Status | Should -Be 'idle'
+        $state.Focus | Should -BeNullOrEmpty
+        @($state.Actions) | Should -HaveCount 0
+    }
+
+    It 'shows the only download' {
+        $state = New-AgentState -Collector $collector -Items @(Get-TestItem) -Adapters @($adapter)
+        $state.Status | Should -Be 'downloading'
+        $state.Focus.Id | Should -Be 'job1'
+        $state.Actions | Should -Be @('Pause', 'Cancel')
+    }
+
+    It 'picks the download with the most bytes left' {
+        $items = @(
+            Get-TestItem -Id 'small' -Done 900 -Total 1000
+            Get-TestItem -Id 'big' -Done 100 -Total 5000
+            Get-TestItem -Id 'unknown' -Done 50 -Total $null
+        )
+        (New-AgentState -Collector $collector -Items $items -Adapters @($adapter)).Focus.Id | Should -Be 'big'
+    }
+
+    It 'prefers an unfinished download over a finished one' {
+        $items = @(Get-TestItem -Id 'done' -Status Done -Done 1000; Get-TestItem -Id 'paused' -Status Paused)
+        (New-AgentState -Collector $collector -Items $items -Adapters @($adapter)).Focus.Id | Should -Be 'paused'
+    }
+
+    It 'shows a failed download before a finished one' {
+        $items = @(Get-TestItem -Id 'done' -Status Done -Done 1000; Get-TestItem -Id 'failed' -Status Failed)
+        $state = New-AgentState -Collector $collector -Items $items -Adapters @($adapter)
+        $state.Focus.Id | Should -Be 'failed'
+        $state.Status | Should -Be 'failed'
+        @($state.Actions) | Should -HaveCount 0
+    }
+
+    It 'offers Resume instead of Pause for a paused download' {
+        $state = New-AgentState -Collector $collector -Items @(Get-TestItem -Status Paused) -Adapters @($adapter)
+        $state.Actions | Should -Be @('Resume', 'Cancel')
+    }
+
+    It 'only offers actions the adapter supports' {
+        $adapter.Supports = @('Cancel')
+        $state = New-AgentState -Collector $collector -Items @(Get-TestItem) -Adapters @($adapter)
+        $state.Actions | Should -Be @('Cancel')
+    }
+
+    It 'works out the time left from the collector' {
+        foreach ($i in 1..5) { $collector.Buffer.Enqueue(8) }  # 8 Mbps is 1 000 000 bytes per second
+        $state = New-AgentState -Collector $collector -Items @(Get-TestItem -Done 0 -Total 3000000) -Adapters @($adapter)
+        $state.TimeLeft | Should -Be ([timespan]::FromSeconds(3))
+    }
+}
+
+Describe 'Invoke-AgentRound' {
+    BeforeEach {
+        $script:ProgressRecordLogFolder = Join-Path $TestDrive ([guid]::NewGuid())
+        $collector = Get-TestCollector
+        Mock Update-Collector { }
+    }
+
+    It 'sends exactly one line per round' {
+        $display = Get-TestDisplay
+        $null = Invoke-AgentRound -Collector $collector -Adapters @(Get-TestAdapter -Items @(Get-TestItem)) -Display $display
+        $display.Lines | Should -HaveCount 1
+        ($display.Lines[0] | ConvertFrom-Json).id | Should -Be 'job1'
+    }
+
+    It 'keeps going when an adapter fails' {
+        $broken = Get-TestAdapter -Name 'Broken'
+        $broken.GetProgress = { throw 'adapter is broken' }
+        $working = Get-TestAdapter -Items @(Get-TestItem)
+        $display = Get-TestDisplay
+        $state = Invoke-AgentRound -Collector $collector -Adapters @($broken, $working) -Display $display -WarningAction SilentlyContinue
+        $state.Focus.Id | Should -Be 'job1'
+        $display.Lines | Should -HaveCount 1
+        Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw | Should -Match '\[Adapter Broken\] adapter is broken'
+    }
+
+    It 'keeps going when the display fails' {
+        $display = Get-TestDisplay
+        $display.Send = { throw 'display is gone' }
+        { Invoke-AgentRound -Collector $collector -Adapters @(Get-TestAdapter) -Display $display -WarningAction SilentlyContinue } | Should -Not -Throw
+    }
+
+    It 'sends a PAUSE to the adapter of the focus download' {
+        $adapter = Get-TestAdapter -Items @(Get-TestItem -Id 'job7')
+        $null = Invoke-AgentRound -Collector $collector -Adapters @($adapter) -Display (Get-TestDisplay -Commands 'PAUSE job7')
+        $adapter.Calls | Should -Be @('Pause job7')
+    }
+
+    It 'ignores a command that does not fit the download' {
+        $adapter = Get-TestAdapter -Items @(Get-TestItem -Status Paused)
+        $null = Invoke-AgentRound -Collector $collector -Adapters @($adapter) -Display (Get-TestDisplay -Commands 'PAUSE job1')
+        $adapter.Calls | Should -HaveCount 0
+    }
+
+    It 'ignores a command when nothing downloads' {
+        $adapter = Get-TestAdapter
+        $null = Invoke-AgentRound -Collector $collector -Adapters @($adapter) -Display (Get-TestDisplay -Commands 'CANCEL job1')
+        $adapter.Calls | Should -HaveCount 0
+    }
+
+    It 'never sends a command to another download than the one on the display' {
+        # The window showed job1, but job7 is the focus now
+        $adapter = Get-TestAdapter -Items @(Get-TestItem -Id 'job7')
+        $null = Invoke-AgentRound -Collector $collector -Adapters @($adapter) -Display (Get-TestDisplay -Commands 'CANCEL job1')
+        $adapter.Calls | Should -HaveCount 0
+        Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw | Should -Match 'Cancel ignored, the download is no longer on the display Id=job1'
+    }
+
+    It 'only logs the action in a dry run' {
+        $adapter = Get-TestAdapter -Items @(Get-TestItem -Id 'job7')
+        $display = Get-TestDisplay -Commands 'PAUSE job7', 'CANCEL job7'
+        $null = Invoke-AgentRound -Collector $collector -Adapters @($adapter) -Display $display -DryRun
+        $adapter.Calls | Should -HaveCount 0
+        ($display.Lines[0] | ConvertFrom-Json).dryRun | Should -BeTrue
+        $log = Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw
+        $log | Should -Match 'Dry run, would Pause Id=job7'
+        $log | Should -Match 'Dry run, would Cancel Id=job7'
+    }
+
+    It 'logs the done action outside a dry run' {
+        $adapter = Get-TestAdapter -Items @(Get-TestItem -Id 'job7')
+        $null = Invoke-AgentRound -Collector $collector -Adapters @($adapter) -Display (Get-TestDisplay -Commands 'PAUSE job7')
+        Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw | Should -Match '\[Adapter Fake\] Pause done Id=job7'
+    }
+}
+
+Describe 'Start-ProgressRecord' {
+    BeforeEach {
+        $script:ProgressRecordLogFolder = Join-Path $TestDrive ([guid]::NewGuid())
+        $script:display = Get-TestDisplay
+        Mock Read-ProgressRecordConfig {
+            [pscustomobject]@{ Agent = [pscustomobject]@{ DryRun = $false; LocalIntervalSeconds = 1; RemoteIntervalSeconds = 3 } }
+        }
+        Mock New-Collector { Get-TestCollector }
+        Mock Update-Collector { }
+        Mock New-BitsAdapter { Get-TestAdapter -Name 'Bits' }
+        Mock New-ConsoleDisplay { $script:display }
+        Mock Start-VirtualDisplay { $script:display }
+        Mock Start-Sleep { }
+    }
+
+    It 'runs the given number of rounds and logs start and stop' {
+        Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 3
+        $script:display.Lines | Should -HaveCount 3
+        $log = Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw
+        $log | Should -Match 'Agent started'
+        $log | Should -Match 'Agent stopped Rounds=3'
+    }
+
+    It 'only sleeps what is left of the interval' {
+        Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 2
+        Should -Invoke Start-Sleep -Times 1 -Exactly -ParameterFilter { $Milliseconds -gt 0 -and $Milliseconds -le 1000 }
+    }
+
+    It 'skips an adapter that breaks the contract' {
+        Mock New-BitsAdapter { @{ Name = 'Bad' } }
+        Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1 -WarningAction SilentlyContinue
+        Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw | Should -Match 'Adapters= '
+    }
+
+    It 'opens the virtual display by default and the console display on request' {
+        Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1
+        Should -Invoke Start-VirtualDisplay -Times 1 -Exactly
+        Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1 -Display Console
+        Should -Invoke New-ConsoleDisplay -Times 1 -Exactly
+    }
+
+    It 'stops when the display is closed and closes it' {
+        $script:closed = $false
+        $script:closeCalls = 0
+        $script:display.IsClosed = { $script:display.Lines.Count -ge 2 }
+        $script:display.Close = { $script:closeCalls++ }
+        Start-ProgressRecord -ConfigPath 'settings.json'
+        $script:display.Lines | Should -HaveCount 2
+        $script:closeCalls | Should -Be 1
+        Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw | Should -Match 'The display was closed'
+    }
+
+    It 'uses Agent.LogFolder for this run only' {
+        $before = $script:ProgressRecordLogFolder
+        $configFolder = Join-Path $TestDrive ([guid]::NewGuid())
+        $script:configFolder = $configFolder
+        Mock Read-ProgressRecordConfig {
+            [pscustomobject]@{ Agent = [pscustomobject]@{ DryRun = $false; LocalIntervalSeconds = 1; RemoteIntervalSeconds = 3; LogFolder = $script:configFolder } }
+        }
+        Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1
+        Get-ChildItem -Path $configFolder -Filter *.log | Get-Content -Raw | Should -Match 'Agent stopped'
+        $script:ProgressRecordLogFolder | Should -Be $before
+    }
+
+    It 'closes the CIM session when the start fails after the collector' {
+        Mock New-Collector { $c = Get-TestCollector; $c.OwnsSession = $true; $c.Session = 'fake session'; $c }
+        Mock Remove-CimSession { }
+        Mock Start-VirtualDisplay { throw 'no window' }
+        { Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1 } | Should -Throw '*no window*'
+        Should -Invoke Remove-CimSession -Times 1 -Exactly
+    }
+
+    Context 'dry run' {
+        BeforeEach {
+            $script:adapter = Get-TestAdapter -Name 'Bits' -Items @(Get-TestItem -Id 'job7' -Source 'Bits')
+            Mock New-BitsAdapter { $script:adapter }
+            $script:display = Get-TestDisplay -Commands 'PAUSE job7'
+        }
+
+        It 'acts for real when the config says no dry run' {
+            Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1
+            $script:adapter.Calls | Should -Be @('Pause job7')
+        }
+
+        It 'takes DryRun from the config' {
+            Mock Read-ProgressRecordConfig {
+                [pscustomobject]@{ Agent = [pscustomobject]@{ DryRun = $true; LocalIntervalSeconds = 1; RemoteIntervalSeconds = 3 } }
+            }
+            Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1
+            $script:adapter.Calls | Should -HaveCount 0
+            Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw | Should -Match 'DryRun=True'
+        }
+
+        It 'turns on dry run with -DryRun' {
+            Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1 -DryRun
+            $script:adapter.Calls | Should -HaveCount 0
+            ($script:display.Lines[0] | ConvertFrom-Json).dryRun | Should -BeTrue
+        }
+
+        It 'turns off the dry run of the config with -DryRun:$false' {
+            Mock Read-ProgressRecordConfig {
+                [pscustomobject]@{ Agent = [pscustomobject]@{ DryRun = $true; LocalIntervalSeconds = 1; RemoteIntervalSeconds = 3 } }
+            }
+            Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1 -DryRun:$false
+            $script:adapter.Calls | Should -Be @('Pause job7')
+        }
+
+        It 'turns on dry run with -WhatIf' {
+            Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1 -WhatIf
+            $script:adapter.Calls | Should -HaveCount 0
+            ($script:display.Lines[0] | ConvertFrom-Json).dryRun | Should -BeTrue
+            Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw | Should -Match 'Dry run, would Pause'
+        }
+    }
+}
