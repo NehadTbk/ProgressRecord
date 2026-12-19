@@ -172,6 +172,23 @@ Describe 'Invoke-AgentRound' {
         $null = Invoke-AgentRound -Collector $collector -Adapters @($adapter) -Display (Get-TestDisplay -Commands 'CANCEL')
         $adapter.Calls | Should -HaveCount 0
     }
+
+    It 'only logs the action in a dry run' {
+        $adapter = Get-TestAdapter -Items @(Get-TestItem -Id 'job7')
+        $display = Get-TestDisplay -Commands 'PAUSE', 'CANCEL'
+        $null = Invoke-AgentRound -Collector $collector -Adapters @($adapter) -Display $display -DryRun
+        $adapter.Calls | Should -HaveCount 0
+        ($display.Lines[0] | ConvertFrom-Json).dryRun | Should -BeTrue
+        $log = Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw
+        $log | Should -Match 'Dry run, would Pause Id=job7'
+        $log | Should -Match 'Dry run, would Cancel Id=job7'
+    }
+
+    It 'logs the done action outside a dry run' {
+        $adapter = Get-TestAdapter -Items @(Get-TestItem -Id 'job7')
+        $null = Invoke-AgentRound -Collector $collector -Adapters @($adapter) -Display (Get-TestDisplay -Commands 'PAUSE')
+        Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw | Should -Match '\[Adapter Fake\] Pause done Id=job7'
+    }
 }
 
 Describe 'Start-ProgressRecord' {
@@ -224,5 +241,48 @@ Describe 'Start-ProgressRecord' {
         $script:display.Lines | Should -HaveCount 2
         $script:closeCalls | Should -Be 1
         Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw | Should -Match 'The display was closed'
+    }
+
+    Context 'dry run' {
+        BeforeEach {
+            $script:adapter = Get-TestAdapter -Name 'Bits' -Items @(Get-TestItem -Id 'job7' -Source 'Bits')
+            Mock New-BitsAdapter { $script:adapter }
+            $script:display = Get-TestDisplay -Commands 'PAUSE'
+        }
+
+        It 'acts for real when the config says no dry run' {
+            Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1
+            $script:adapter.Calls | Should -Be @('Pause job7')
+        }
+
+        It 'takes DryRun from the config' {
+            Mock Read-ProgressRecordConfig {
+                [pscustomobject]@{ Agent = [pscustomobject]@{ DryRun = $true; LocalIntervalSeconds = 1; RemoteIntervalSeconds = 3 } }
+            }
+            Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1
+            $script:adapter.Calls | Should -HaveCount 0
+            Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw | Should -Match 'DryRun=True'
+        }
+
+        It 'turns on dry run with -DryRun' {
+            Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1 -DryRun
+            $script:adapter.Calls | Should -HaveCount 0
+            ($script:display.Lines[0] | ConvertFrom-Json).dryRun | Should -BeTrue
+        }
+
+        It 'turns off the dry run of the config with -DryRun:$false' {
+            Mock Read-ProgressRecordConfig {
+                [pscustomobject]@{ Agent = [pscustomobject]@{ DryRun = $true; LocalIntervalSeconds = 1; RemoteIntervalSeconds = 3 } }
+            }
+            Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1 -DryRun:$false
+            $script:adapter.Calls | Should -Be @('Pause job7')
+        }
+
+        It 'turns on dry run with -WhatIf' {
+            Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1 -WhatIf
+            $script:adapter.Calls | Should -HaveCount 0
+            ($script:display.Lines[0] | ConvertFrom-Json).dryRun | Should -BeTrue
+            Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw | Should -Match 'Dry run, would Pause'
+        }
     }
 }

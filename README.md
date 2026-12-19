@@ -4,7 +4,7 @@
 
 ProgressRecord is a PowerShell automation tool for Windows that tracks downloads and installs, runs automations like auto-shutdown, and shows live progress on a physical status touch display.
 
-> **Status:** in development. The project structure, tests and CI are set up. The module itself is being built step by step, so there is nothing to install or run yet.
+> **Status:** in development. The project structure, tests and CI are set up. The module is being built step by step. The agent already follows BITS downloads on this PC and shows them on the virtual display, with pause, resume and cancel and a dry run mode.
 
 ## What it will do
 
@@ -25,6 +25,7 @@ ProgressRecord is a PowerShell automation tool for Windows that tracks downloads
 |---|---|
 | `src/ProgressRecord` | The PowerShell module (`Public` for exported functions, `Private` for adapters, rules and display code) |
 | `tests` | Pester tests |
+| `tools` | Helper scripts for testing, like `Start-TestDownload.ps1` for a real test download |
 | `config` | Example config files (your own `settings.json` stays out of Git) |
 | `firmware` | Arduino code for the ESP32 display |
 | `docs` | Documentation |
@@ -41,7 +42,7 @@ powershell -ExecutionPolicy Bypass -File .\Setup-DevEnvironment.ps1
 Run the code checks and the tests from the repo folder:
 
 ```powershell
-'src', 'tests' | ForEach-Object { Invoke-ScriptAnalyzer -Path $_ -Recurse -Settings .\PSScriptAnalyzerSettings.psd1 }
+'src', 'tests', 'tools' | ForEach-Object { Invoke-ScriptAnalyzer -Path $_ -Recurse -Settings .\PSScriptAnalyzerSettings.psd1 }
 Invoke-Pester .\tests
 ```
 

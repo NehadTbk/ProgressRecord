@@ -22,6 +22,11 @@ function Start-ProgressRecord {
         Virtual (default) opens the WinForms window with the buttons. Console prints each
         JSON line, useful to check the lines.
 
+    .PARAMETER DryRun
+        Dry run: everything is shown and logged, but Pause, Resume and Cancel only log
+        what they would do. Overrides Agent.DryRun in the config, so -DryRun:$false
+        turns it off. -WhatIf also turns dry run on.
+
     .PARAMETER MaxRounds
         Stop after this many rounds. 0 (the default) runs until Ctrl+C. Used for tests
         and short checks.
@@ -30,11 +35,12 @@ function Start-ProgressRecord {
         Start-ProgressRecord -ConfigPath .\config\settings.json
 
     .EXAMPLE
+        Start-ProgressRecord -ConfigPath .\config\settings.json -DryRun
+
+    .EXAMPLE
         Start-ProgressRecord -ConfigPath .\config\settings.json -Display Console
     #>
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
-        Justification = 'Starts the agent in this window only. Actions on downloads get -WhatIf through Invoke-AdapterAction')]
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'Low')]
     param(
         [Parameter(Mandatory)]
         [ValidateNotNullOrEmpty()]
@@ -42,6 +48,8 @@ function Start-ProgressRecord {
 
         [ValidateSet('Virtual', 'Console')]
         [string]$Display = 'Virtual',
+
+        [switch]$DryRun,
 
         [ValidateRange(0, [int]::MaxValue)]
         [int]$MaxRounds = 0
@@ -53,7 +61,11 @@ function Start-ProgressRecord {
     }
 
     $interval = [timespan]::FromSeconds($config.Agent.LocalIntervalSeconds)
-    $dryRun = [bool]$config.Agent.DryRun
+    $dryRun = if ($PSBoundParameters.ContainsKey('DryRun')) { [bool]$DryRun } else { [bool]$config.Agent.DryRun }
+    # -WhatIf (or No at -Confirm) also means dry run: then actions on downloads are only logged
+    if (-not $dryRun -and -not $PSCmdlet.ShouldProcess('downloads', 'Pause, resume and cancel from the display')) {
+        $dryRun = $true
+    }
 
     $collector = New-Collector
     $adapters = @(New-BitsAdapter | Where-Object { Test-AdapterContract -Adapter $_ })
@@ -88,7 +100,8 @@ function Start-ProgressRecord {
             Invoke-Safely -Source "Display $($screen.Name)" -ScriptBlock { & $screen.Close }
         }
         if ($collector.OwnsSession -and $collector.Session) {
-            Remove-CimSession -CimSession $collector.Session -ErrorAction SilentlyContinue
+            # Our own session, also closed in a dry run
+            Remove-CimSession -CimSession $collector.Session -ErrorAction SilentlyContinue -WhatIf:$false -Confirm:$false
         }
         Write-ProgressRecordLog -Source 'Agent' -Message 'Agent stopped' -Data @{ Rounds = $round }
     }

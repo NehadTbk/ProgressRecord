@@ -8,6 +8,10 @@ function Save-LastValidConfig {
         the old copy once that write has worked. A failed write (disk full, no access)
         gives a warning and leaves the old copy as it was.
 
+        It also saves in a dry run: the copy is ProgressRecord's own file, like the log,
+        and changes nothing on the PC. It's what keeps the agent going when the config
+        is broken later.
+
     .PARAMETER Json
         The valid config as JSON text.
 

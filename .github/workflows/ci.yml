@@ -33,9 +33,9 @@ jobs:
 
       - name: Run PSScriptAnalyzer
         run: |
-          # Only the module and the tests. Setup-DevEnvironment.ps1 is a console
+          # The module, the tests and the tools. Setup-DevEnvironment.ps1 is a console
           # script for a new PC and uses Write-Host on purpose.
-          $findings = foreach ($folder in 'src', 'tests') {
+          $findings = foreach ($folder in 'src', 'tests', 'tools') {
               Invoke-ScriptAnalyzer -Path $folder -Recurse -Settings ./PSScriptAnalyzerSettings.psd1
           }
           if ($findings) {

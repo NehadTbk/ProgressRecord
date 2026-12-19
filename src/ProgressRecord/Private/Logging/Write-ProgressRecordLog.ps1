@@ -98,7 +98,7 @@ function Write-ProgressRecordLog {
 
     try {
         if (-not (Test-Path -LiteralPath $LogFolder -PathType Container)) {
-            $null = New-Item -Path $LogFolder -ItemType Directory -Force -WhatIf:$false -ErrorAction Stop
+            $null = New-Item -Path $LogFolder -ItemType Directory -Force -WhatIf:$false -Confirm:$false -ErrorAction Stop
         }
 
         # Clean up once a day per folder, and never in a dry run
@@ -106,7 +106,7 @@ function Write-ProgressRecordLog {
         if (-not $script:ProgressRecordLogCleanedOn) { $script:ProgressRecordLogCleanedOn = @{} }
         if ($script:ProgressRecordLogCleanedOn[$LogFolder] -ne $today -and -not $WhatIfPreference) {
             $script:ProgressRecordLogCleanedOn[$LogFolder] = $today
-            Clear-ProgressRecordLog -LogFolder $LogFolder
+            Clear-ProgressRecordLog -LogFolder $LogFolder -Confirm:$false
         }
 
         $file = Join-Path $LogFolder "ProgressRecord_$today.log"
