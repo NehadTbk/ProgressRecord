@@ -11,8 +11,8 @@ function Invoke-AgentRound {
         3. Builds the state and the JSON line, and sends the line to the display.
         4. Handles the buttons pressed on the display since the last round. A command
            goes to the adapter of the focus download through Invoke-AdapterAction, only
-           when it is one of the actions that make sense now. In a dry run it is only
-           logged.
+           when its id is still the focus download and it is one of the actions that
+           make sense now. In a dry run it is only logged.
 
         Every step runs through Invoke-Safely, so one failure (a broken adapter, a
         display that is gone) is logged and the rest of the round still runs.
@@ -64,11 +64,18 @@ function Invoke-AgentRound {
     $commands = @(Invoke-Safely -Source $displaySource -Default @() -ScriptBlock { & $Display.Receive })
 
     foreach ($command in $commands) {
-        $action = ConvertFrom-DisplayCommand -Command $command
-        if (-not $action) { continue }
+        $parsed = ConvertFrom-DisplayCommand -Command $command
+        if (-not $parsed) { continue }
+        $action = $parsed.Action
 
         $focus = $state.Focus
-        if (-not $focus -or $action -notin $state.Actions) {
+        # Only the download that was on the screen: when another one became the focus
+        # since the button was pressed, the command is not passed on to it
+        if (-not $focus -or $parsed.Id -ne $focus.Id) {
+            Write-ProgressRecordLog -Source $displaySource -Message "$action ignored, the download is no longer on the display" -Data ([ordered]@{ Id = $parsed.Id })
+            continue
+        }
+        if ($action -notin $state.Actions) {
             Write-ProgressRecordLog -Source $displaySource -Message "$action ignored, it does not fit the current download"
             continue
         }

@@ -16,8 +16,9 @@ function Update-Collector {
         The CIM classes are used instead of Get-Counter because counter names are
         translated on a Dutch Windows, class names are not.
 
-        The network speed is added to the 60 second buffer (the oldest value drops off)
-        and Peak is raised when it is higher. A failed read is logged through
+        The exact network speed is added to the buffer of the last 60 samples, with the
+        time of the sample in Times (the oldest drop off), and Peak is raised when it is
+        higher. A failed read is logged through
         Invoke-Safely and counts as 0, so the agent keeps going.
 
     .PARAMETER Collector
@@ -57,15 +58,22 @@ function Update-Collector {
         [double]($disk | Select-Object -First 1).DiskWriteBytesPersec
     }
 
-    $netMbps = [math]::Round([double]$netBytes * 8 / 1e6, 2)
+    # The buffer keeps the exact speed, so a very slow download still gives a time left.
+    # Only the values that are shown are rounded.
+    $exactMbps = [double]$netBytes * 8 / 1e6
+    $netMbps = [math]::Round($exactMbps, 2)
     $diskMBps = [math]::Round([double]$diskBytes / 1MB, 2)
 
     $Collector.NetMbps = $netMbps
     $Collector.DiskMBps = $diskMBps
 
-    $Collector.Buffer.Enqueue($netMbps)
+    $Collector.Buffer.Enqueue($exactMbps)
+    if ($Collector.Times) { $Collector.Times.Enqueue([datetime]::Now) }
     while ($Collector.Buffer.Count -gt $bufferSize) {
         [void]$Collector.Buffer.Dequeue()
+    }
+    while ($Collector.Times -and $Collector.Times.Count -gt $bufferSize) {
+        [void]$Collector.Times.Dequeue()
     }
 
     if ($netMbps -gt $Collector.Peak) {

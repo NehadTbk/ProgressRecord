@@ -54,6 +54,14 @@ Describe 'Get-VirtualDisplayView' {
         (Get-VirtualDisplayView -Line (Get-TestLine -Change @{ eta = -1 })).EtaText | Should -Be 'Time left unknown'
     }
 
+    It 'counts the total hours for a time over a day' {
+        (Get-VirtualDisplayView -Line (Get-TestLine -Change @{ eta = 90061 })).EtaText | Should -Be '25:01:01 left'
+    }
+
+    It 'keeps the id of the download for the buttons' {
+        (Get-VirtualDisplayView -Line (Get-TestLine)).Id | Should -Not -BeNullOrEmpty
+    }
+
     It 'shows Pause and Cancel while downloading' {
         $view = Get-VirtualDisplayView -Line (Get-TestLine)
         $view.ShowPause | Should -BeTrue

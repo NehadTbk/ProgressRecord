@@ -44,15 +44,20 @@ $destination = Join-Path $Folder 'PR-test-1GB.dat'
 $jobs = @(Get-BitsTransfer | Where-Object { $_.DisplayName -eq $displayName })
 
 if ($Remove) {
+    # Only count what was really removed, not what -WhatIf or a No at -Confirm skipped
+    $removed = 0
     foreach ($job in $jobs) {
         if ($PSCmdlet.ShouldProcess("BITS job $displayName ($($job.JobId))", 'Cancel')) {
             Remove-BitsTransfer -BitsJob $job
+            $removed++
         }
     }
+    $fileText = 'no file deleted'
     if ((Test-Path -LiteralPath $destination) -and $PSCmdlet.ShouldProcess($destination, 'Delete')) {
         Remove-Item -LiteralPath $destination
+        $fileText = 'file deleted'
     }
-    Write-Output "Removed $($jobs.Count) $displayName download(s)"
+    Write-Output "Removed $removed of $($jobs.Count) $displayName download(s), $fileText"
     return
 }
 

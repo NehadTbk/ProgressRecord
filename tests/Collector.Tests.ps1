@@ -101,6 +101,15 @@ Describe 'Update-Collector' {
         $values[-1] | Should -Be 65
     }
 
+    It 'keeps the exact speed and its time in the buffer, so a trickle still counts' {
+        Use-FakeCim -Adapters @{ 'Ethernet' = 500 }
+        Update-Collector -Collector $collector
+        $collector.NetMbps | Should -Be 0
+        @($collector.Buffer)[-1] | Should -Be 0.004
+        $collector.Times.Count | Should -Be 1
+        Get-TimeLeft -Collector $collector -BytesLeft 5000 | Should -Be ([timespan]::FromSeconds(10))
+    }
+
     It 'only raises the peak, never lowers it' {
         Use-FakeCim -Adapters @{ 'Ethernet' = 12500000 }
         Update-Collector -Collector $collector
@@ -151,6 +160,21 @@ Describe 'Get-TimeLeft' {
 
     It 'returns nothing when the buffer is empty' {
         Get-TimeLeft -Collector $collector -BytesLeft 100000000 | Should -BeNullOrEmpty
+    }
+
+    It 'averages the samples of the last 30 seconds, whatever the interval' {
+        # One sample every 5 seconds: 24 old ones at 8 Mbps, then the last 30 seconds at 80 Mbps
+        $start = [datetime]'2026-12-19T12:00:00'
+        foreach ($i in 0..29) {
+            $collector.Buffer.Enqueue($(if ($i -lt 24) { 8 } else { 80 }))
+            $collector.Times.Enqueue($start.AddSeconds($i * 5))
+        }
+        Get-TimeLeft -Collector $collector -BytesLeft 100000000 | Should -Be ([timespan]::FromSeconds(10))
+    }
+
+    It 'returns nothing for a time longer than a year instead of failing' {
+        $collector.Buffer.Enqueue(0.000001)
+        Get-TimeLeft -Collector $collector -BytesLeft ([long]::MaxValue) | Should -BeNullOrEmpty
     }
 
     It 'returns zero when nothing is left' {

@@ -1,24 +1,30 @@
 function ConvertFrom-DisplayCommand {
     <#
     .SYNOPSIS
-        Turns a command from a display into an adapter action.
+        Turns a command from a display into an adapter action and the download it is meant for.
 
     .DESCRIPTION
-        A display sends PAUSE, RESUME or CANCEL when a button is pressed. Spaces around it
-        and the case don't matter. Returns Pause, Resume or Cancel, the action names of the
-        adapter contract.
+        A display sends PAUSE, RESUME or CANCEL followed by a space and the id of the
+        download it shows (the "id" of the JSON line), for example "PAUSE 1f2e...". Spaces
+        around it and the case of the word don't matter.
 
-        Anything else (a broken serial line, a typo) returns nothing and is logged as a
-        warning, so a bad command never reaches an adapter.
+        The id makes sure a button press only reaches the download that was on the
+        screen: when another download has become the focus in the meantime, the agent
+        ignores the command instead of acting on the wrong download.
+
+        Returns an object with Action (Pause, Resume or Cancel, the action names of the
+        adapter contract) and Id. Anything else (a broken serial line, a typo, a command
+        without an id) returns nothing and is logged as a warning, so a bad command never
+        reaches an adapter.
 
     .PARAMETER Command
         The text the display sent.
 
     .EXAMPLE
-        ConvertFrom-DisplayCommand -Command 'PAUSE'
+        ConvertFrom-DisplayCommand -Command 'PAUSE 1f2e3d4c-0000-0000-0000-000000000000'
     #>
     [CmdletBinding()]
-    [OutputType([string])]
+    [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory)]
         [AllowEmptyString()]
@@ -26,11 +32,21 @@ function ConvertFrom-DisplayCommand {
         [string]$Command
     )
 
-    switch ($Command.Trim().ToUpperInvariant()) {
-        'PAUSE' { return 'Pause' }
-        'RESUME' { return 'Resume' }
-        'CANCEL' { return 'Cancel' }
+    $word, $id = $Command.Trim() -split '\s+', 2
+    $action = switch ($word.ToUpperInvariant()) {
+        'PAUSE' { 'Pause' }
+        'RESUME' { 'Resume' }
+        'CANCEL' { 'Cancel' }
     }
 
-    Write-ProgressRecordLog -Level Warning -Source 'Display' -Message "Unknown command ignored: '$Command'"
+    if (-not $action) {
+        Write-ProgressRecordLog -Level Warning -Source 'Display' -Message "Unknown command ignored: '$Command'"
+        return
+    }
+    if ([string]::IsNullOrWhiteSpace($id)) {
+        Write-ProgressRecordLog -Level Warning -Source 'Display' -Message "Command without a download id ignored: '$Command'"
+        return
+    }
+
+    [pscustomobject]@{ Action = $action; Id = $id.Trim() }
 }

@@ -56,6 +56,9 @@ function Start-ProgressRecord {
     )
 
     $config = Read-ProgressRecordConfig -Path $ConfigPath
+    # Agent.LogFolder only counts for this run: put back afterwards, so a next run
+    # without it uses the default folder again
+    $previousLogFolder = $script:ProgressRecordLogFolder
     if ($config.Agent.LogFolder) {
         $script:ProgressRecordLogFolder = $config.Agent.LogFolder
     }
@@ -67,19 +70,22 @@ function Start-ProgressRecord {
         $dryRun = $true
     }
 
-    $collector = New-Collector
-    $adapters = @(New-BitsAdapter | Where-Object { Test-AdapterContract -Adapter $_ })
-    $screen = if ($Display -eq 'Virtual') { Start-VirtualDisplay } else { New-ConsoleDisplay }
-
-    Write-ProgressRecordLog -Source 'Agent' -Message 'Agent started' -Data ([ordered]@{
-            Adapters = ($adapters.Name -join ',')
-            Display  = $screen.Name
-            DryRun   = $dryRun
-        })
-
+    $collector = $null
+    $screen = $null
     $stopwatch = [System.Diagnostics.Stopwatch]::new()
     $round = 0
     try {
+        # Inside the try, so a failing start still closes what was already opened
+        $collector = New-Collector
+        $adapters = @(New-BitsAdapter | Where-Object { Test-AdapterContract -Adapter $_ })
+        $screen = if ($Display -eq 'Virtual') { Start-VirtualDisplay } else { New-ConsoleDisplay }
+
+        Write-ProgressRecordLog -Source 'Agent' -Message 'Agent started' -Data ([ordered]@{
+                Adapters = ($adapters.Name -join ',')
+                Display  = $screen.Name
+                DryRun   = $dryRun
+            })
+
         while ($MaxRounds -eq 0 -or $round -lt $MaxRounds) {
             if ($screen.IsClosed -and (& $screen.IsClosed)) {
                 Write-ProgressRecordLog -Source 'Agent' -Message 'The display was closed'
@@ -96,13 +102,14 @@ function Start-ProgressRecord {
         }
     }
     finally {
-        if ($screen.Close) {
+        if ($screen -and $screen.Close) {
             Invoke-Safely -Source "Display $($screen.Name)" -ScriptBlock { & $screen.Close }
         }
-        if ($collector.OwnsSession -and $collector.Session) {
+        if ($collector -and $collector.OwnsSession -and $collector.Session) {
             # Our own session, also closed in a dry run
             Remove-CimSession -CimSession $collector.Session -ErrorAction SilentlyContinue -WhatIf:$false -Confirm:$false
         }
         Write-ProgressRecordLog -Source 'Agent' -Message 'Agent stopped' -Data @{ Rounds = $round }
+        $script:ProgressRecordLogFolder = $previousLogFolder
     }
 }

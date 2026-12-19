@@ -13,7 +13,8 @@ function New-Collector {
         - OwnsSession     true when New-Collector opened the session itself, so the agent
                           knows it has to close it
         - ExcludeAdapter  network adapters left out of the network speed
-        - Buffer          the last 60 network speeds in Mbps, oldest first
+        - Buffer          the last 60 network speeds in Mbps, oldest first, not rounded
+        - Times           when each speed in Buffer was measured, same order
         - Peak            highest network speed since the start, in Mbps
         - NetMbps         network speed of the last sample, in Mbps
         - DiskMBps        disk write speed of the last sample, in MB/s
@@ -55,6 +56,7 @@ function New-Collector {
         OwnsSession    = $ownsSession
         ExcludeAdapter = $ExcludeAdapter
         Buffer         = [System.Collections.Generic.Queue[double]]::new()
+        Times          = [System.Collections.Generic.Queue[datetime]]::new()
         Peak           = 0.0
         NetMbps        = 0.0
         DiskMBps       = 0.0

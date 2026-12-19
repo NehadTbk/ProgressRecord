@@ -157,25 +157,33 @@ Describe 'Invoke-AgentRound' {
 
     It 'sends a PAUSE to the adapter of the focus download' {
         $adapter = Get-TestAdapter -Items @(Get-TestItem -Id 'job7')
-        $null = Invoke-AgentRound -Collector $collector -Adapters @($adapter) -Display (Get-TestDisplay -Commands 'PAUSE')
+        $null = Invoke-AgentRound -Collector $collector -Adapters @($adapter) -Display (Get-TestDisplay -Commands 'PAUSE job7')
         $adapter.Calls | Should -Be @('Pause job7')
     }
 
     It 'ignores a command that does not fit the download' {
         $adapter = Get-TestAdapter -Items @(Get-TestItem -Status Paused)
-        $null = Invoke-AgentRound -Collector $collector -Adapters @($adapter) -Display (Get-TestDisplay -Commands 'PAUSE')
+        $null = Invoke-AgentRound -Collector $collector -Adapters @($adapter) -Display (Get-TestDisplay -Commands 'PAUSE job1')
         $adapter.Calls | Should -HaveCount 0
     }
 
     It 'ignores a command when nothing downloads' {
         $adapter = Get-TestAdapter
-        $null = Invoke-AgentRound -Collector $collector -Adapters @($adapter) -Display (Get-TestDisplay -Commands 'CANCEL')
+        $null = Invoke-AgentRound -Collector $collector -Adapters @($adapter) -Display (Get-TestDisplay -Commands 'CANCEL job1')
         $adapter.Calls | Should -HaveCount 0
+    }
+
+    It 'never sends a command to another download than the one on the display' {
+        # The window showed job1, but job7 is the focus now
+        $adapter = Get-TestAdapter -Items @(Get-TestItem -Id 'job7')
+        $null = Invoke-AgentRound -Collector $collector -Adapters @($adapter) -Display (Get-TestDisplay -Commands 'CANCEL job1')
+        $adapter.Calls | Should -HaveCount 0
+        Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw | Should -Match 'Cancel ignored, the download is no longer on the display Id=job1'
     }
 
     It 'only logs the action in a dry run' {
         $adapter = Get-TestAdapter -Items @(Get-TestItem -Id 'job7')
-        $display = Get-TestDisplay -Commands 'PAUSE', 'CANCEL'
+        $display = Get-TestDisplay -Commands 'PAUSE job7', 'CANCEL job7'
         $null = Invoke-AgentRound -Collector $collector -Adapters @($adapter) -Display $display -DryRun
         $adapter.Calls | Should -HaveCount 0
         ($display.Lines[0] | ConvertFrom-Json).dryRun | Should -BeTrue
@@ -186,7 +194,7 @@ Describe 'Invoke-AgentRound' {
 
     It 'logs the done action outside a dry run' {
         $adapter = Get-TestAdapter -Items @(Get-TestItem -Id 'job7')
-        $null = Invoke-AgentRound -Collector $collector -Adapters @($adapter) -Display (Get-TestDisplay -Commands 'PAUSE')
+        $null = Invoke-AgentRound -Collector $collector -Adapters @($adapter) -Display (Get-TestDisplay -Commands 'PAUSE job7')
         Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw | Should -Match '\[Adapter Fake\] Pause done Id=job7'
     }
 }
@@ -243,11 +251,31 @@ Describe 'Start-ProgressRecord' {
         Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw | Should -Match 'The display was closed'
     }
 
+    It 'uses Agent.LogFolder for this run only' {
+        $before = $script:ProgressRecordLogFolder
+        $configFolder = Join-Path $TestDrive ([guid]::NewGuid())
+        $script:configFolder = $configFolder
+        Mock Read-ProgressRecordConfig {
+            [pscustomobject]@{ Agent = [pscustomobject]@{ DryRun = $false; LocalIntervalSeconds = 1; RemoteIntervalSeconds = 3; LogFolder = $script:configFolder } }
+        }
+        Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1
+        Get-ChildItem -Path $configFolder -Filter *.log | Get-Content -Raw | Should -Match 'Agent stopped'
+        $script:ProgressRecordLogFolder | Should -Be $before
+    }
+
+    It 'closes the CIM session when the start fails after the collector' {
+        Mock New-Collector { $c = Get-TestCollector; $c.OwnsSession = $true; $c.Session = 'fake session'; $c }
+        Mock Remove-CimSession { }
+        Mock Start-VirtualDisplay { throw 'no window' }
+        { Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1 } | Should -Throw '*no window*'
+        Should -Invoke Remove-CimSession -Times 1 -Exactly
+    }
+
     Context 'dry run' {
         BeforeEach {
             $script:adapter = Get-TestAdapter -Name 'Bits' -Items @(Get-TestItem -Id 'job7' -Source 'Bits')
             Mock New-BitsAdapter { $script:adapter }
-            $script:display = Get-TestDisplay -Commands 'PAUSE'
+            $script:display = Get-TestDisplay -Commands 'PAUSE job7'
         }
 
         It 'acts for real when the config says no dry run' {

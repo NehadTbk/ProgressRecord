@@ -88,14 +88,25 @@ Describe 'ConvertFrom-DisplayCommand' {
         $script:ProgressRecordLogFolder = Join-Path $TestDrive ([guid]::NewGuid())
     }
 
-    It 'reads <Command> as <Action>' -ForEach @(
-        @{ Command = 'PAUSE'; Action = 'Pause' }
-        @{ Command = 'RESUME'; Action = 'Resume' }
-        @{ Command = 'CANCEL'; Action = 'Cancel' }
-        @{ Command = ' pause '; Action = 'Pause' }
-        @{ Command = "Cancel`r"; Action = 'Cancel' }
+    It 'reads <Command> as <Action> for job1' -ForEach @(
+        @{ Command = 'PAUSE job1'; Action = 'Pause' }
+        @{ Command = 'RESUME job1'; Action = 'Resume' }
+        @{ Command = 'CANCEL job1'; Action = 'Cancel' }
+        @{ Command = ' pause  job1 '; Action = 'Pause' }
+        @{ Command = "Cancel job1`r"; Action = 'Cancel' }
     ) {
-        ConvertFrom-DisplayCommand -Command $Command | Should -BeExactly $Action
+        $parsed = ConvertFrom-DisplayCommand -Command $Command
+        $parsed.Action | Should -BeExactly $Action
+        $parsed.Id | Should -BeExactly 'job1'
+    }
+
+    It 'keeps the case of the id' {
+        (ConvertFrom-DisplayCommand -Command 'PAUSE 1F2e-AbC').Id | Should -BeExactly '1F2e-AbC'
+    }
+
+    It 'ignores and logs a command without a download id' {
+        ConvertFrom-DisplayCommand -Command 'PAUSE' -WarningAction SilentlyContinue | Should -BeNullOrEmpty
+        Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw | Should -Match "Command without a download id ignored: 'PAUSE'"
     }
 
     It 'ignores and logs an unknown command' {

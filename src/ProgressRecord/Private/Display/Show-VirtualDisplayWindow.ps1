@@ -104,7 +104,8 @@ function Show-VirtualDisplayWindow {
         $script:pauseButton.Text = 'Pause'
         $script:pauseButton.Add_Click({
                 $command = if ($script:pauseButton.Text -eq 'Resume') { 'RESUME' } else { 'PAUSE' }
-                $script:sync.Commands.Enqueue($command)
+                # With the id of the download on the screen, so the press can't reach another one
+                $script:sync.Commands.Enqueue("$command $($script:shownId)")
             })
         $form.Controls.Add($script:pauseButton)
 
@@ -112,12 +113,13 @@ function Show-VirtualDisplayWindow {
         $script:cancelButton.Location = [System.Drawing.Point]::new(330, 284)
         $script:cancelButton.Size = [System.Drawing.Size]::new(138, 60)
         $script:cancelButton.Text = 'Cancel'
-        $script:cancelButton.Add_Click({ $script:sync.Commands.Enqueue('CANCEL') })
+        $script:cancelButton.Add_Click({ $script:sync.Commands.Enqueue("CANCEL $($script:shownId)") })
         $form.Controls.Add($script:cancelButton)
 
         $script:form = $form
         $script:showView = {
             param($view)
+            $script:shownId = $view.Id
             $script:nameLabel.Text = $view.Name
             $script:statusLabel.Text = $view.StatusText
             $script:dryRunLabel.Visible = $view.DryRun

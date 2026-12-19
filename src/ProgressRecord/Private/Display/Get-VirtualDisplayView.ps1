@@ -9,7 +9,8 @@ function Get-VirtualDisplayView {
         agent's objects: when the window shows the line right, the ESP32 can too.
 
         Returns a hashtable with the texts, the bar values (0 to 100, -1 when unknown),
-        the network speed for the graph and which buttons to show. A line that is not
+        the network speed for the graph, which buttons to show and the id of the download,
+        which the buttons send back with their command. A line that is not
         valid JSON gives a view with "No data" and no buttons.
 
         Numbers use a decimal point, the same as on the ESP32.
@@ -43,6 +44,7 @@ function Get-VirtualDisplayView {
         PeakText        = '-'
         DiskText        = '-'
         Name            = ''
+        Id              = ''
         StatusText      = 'No data'
         DownloadText    = ''
         DownloadPercent = -1
@@ -71,6 +73,7 @@ function Get-VirtualDisplayView {
     $view.PeakText = 'Peak ' + ([double]$data.peak).ToString('0.0', $invariant) + ' Mbps'
     $view.DiskText = 'Disk ' + ([double]$data.disk).ToString('0.0', $invariant) + ' MB/s'
     $view.Name = [string]$data.name
+    $view.Id = [string]$data.id
     $view.DryRun = [bool]$data.dryRun
 
     $view.StatusText = switch ([string]$data.status) {
@@ -105,8 +108,13 @@ function Get-VirtualDisplayView {
 
     if ([double]$data.eta -ge 0) {
         $time = [timespan]::FromSeconds([double]$data.eta)
-        $format = if ($time.TotalHours -ge 1) { 'h\:mm\:ss' } else { 'm\:ss' }
-        $view.EtaText = $time.ToString($format, $invariant) + ' left'
+        # Total hours, so a time over a day is not cut back to the hours of the last day
+        $view.EtaText = if ($time.TotalHours -ge 1) {
+            [math]::Floor($time.TotalHours).ToString($invariant) + $time.ToString('\:mm\:ss', $invariant) + ' left'
+        }
+        else {
+            $time.ToString('m\:ss', $invariant) + ' left'
+        }
     }
     elseif ($data.status -in 'downloading', 'waiting') {
         $view.EtaText = 'Time left unknown'
