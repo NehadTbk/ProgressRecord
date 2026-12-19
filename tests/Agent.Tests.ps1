@@ -185,6 +185,7 @@ Describe 'Start-ProgressRecord' {
         Mock Update-Collector { }
         Mock New-BitsAdapter { Get-TestAdapter -Name 'Bits' }
         Mock New-ConsoleDisplay { $script:display }
+        Mock Start-VirtualDisplay { $script:display }
         Mock Start-Sleep { }
     }
 
@@ -205,5 +206,23 @@ Describe 'Start-ProgressRecord' {
         Mock New-BitsAdapter { @{ Name = 'Bad' } }
         Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1 -WarningAction SilentlyContinue
         Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw | Should -Match 'Adapters= '
+    }
+
+    It 'opens the virtual display by default and the console display on request' {
+        Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1
+        Should -Invoke Start-VirtualDisplay -Times 1 -Exactly
+        Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1 -Display Console
+        Should -Invoke New-ConsoleDisplay -Times 1 -Exactly
+    }
+
+    It 'stops when the display is closed and closes it' {
+        $script:closed = $false
+        $script:closeCalls = 0
+        $script:display.IsClosed = { $script:display.Lines.Count -ge 2 }
+        $script:display.Close = { $script:closeCalls++ }
+        Start-ProgressRecord -ConfigPath 'settings.json'
+        $script:display.Lines | Should -HaveCount 2
+        $script:closeCalls | Should -Be 1
+        Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw | Should -Match 'The display was closed'
     }
 }

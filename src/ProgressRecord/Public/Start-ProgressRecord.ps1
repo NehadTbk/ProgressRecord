@@ -11,11 +11,16 @@ function Start-ProgressRecord {
         A slow round doesn't push the next one back: the agent only waits for what is
         left of the interval.
 
-        Stop it with Ctrl+C. The CIM session is closed and "Agent stopped" is logged.
+        Stop it with Ctrl+C or by closing the virtual display. The window and the CIM
+        session are closed and "Agent stopped" is logged.
 
     .PARAMETER ConfigPath
         Path to the config file, for example .\config\settings.json. See
         config\settings.example.json for an example.
+
+    .PARAMETER Display
+        Virtual (default) opens the WinForms window with the buttons. Console prints each
+        JSON line, useful to check the lines.
 
     .PARAMETER MaxRounds
         Stop after this many rounds. 0 (the default) runs until Ctrl+C. Used for tests
@@ -23,6 +28,9 @@ function Start-ProgressRecord {
 
     .EXAMPLE
         Start-ProgressRecord -ConfigPath .\config\settings.json
+
+    .EXAMPLE
+        Start-ProgressRecord -ConfigPath .\config\settings.json -Display Console
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
         Justification = 'Starts the agent in this window only. Actions on downloads get -WhatIf through Invoke-AdapterAction')]
@@ -31,6 +39,9 @@ function Start-ProgressRecord {
         [Parameter(Mandatory)]
         [ValidateNotNullOrEmpty()]
         [string]$ConfigPath,
+
+        [ValidateSet('Virtual', 'Console')]
+        [string]$Display = 'Virtual',
 
         [ValidateRange(0, [int]::MaxValue)]
         [int]$MaxRounds = 0
@@ -46,11 +57,11 @@ function Start-ProgressRecord {
 
     $collector = New-Collector
     $adapters = @(New-BitsAdapter | Where-Object { Test-AdapterContract -Adapter $_ })
-    $display = New-ConsoleDisplay
+    $screen = if ($Display -eq 'Virtual') { Start-VirtualDisplay } else { New-ConsoleDisplay }
 
     Write-ProgressRecordLog -Source 'Agent' -Message 'Agent started' -Data ([ordered]@{
             Adapters = ($adapters.Name -join ',')
-            Display  = $display.Name
+            Display  = $screen.Name
             DryRun   = $dryRun
         })
 
@@ -58,9 +69,13 @@ function Start-ProgressRecord {
     $round = 0
     try {
         while ($MaxRounds -eq 0 -or $round -lt $MaxRounds) {
+            if ($screen.IsClosed -and (& $screen.IsClosed)) {
+                Write-ProgressRecordLog -Source 'Agent' -Message 'The display was closed'
+                break
+            }
             $stopwatch.Restart()
             $round++
-            $null = Invoke-AgentRound -Collector $collector -Adapters $adapters -Display $display -DryRun:$dryRun
+            $null = Invoke-AgentRound -Collector $collector -Adapters $adapters -Display $screen -DryRun:$dryRun
 
             $wait = $interval - $stopwatch.Elapsed
             if ($wait -gt [timespan]::Zero -and ($MaxRounds -eq 0 -or $round -lt $MaxRounds)) {
@@ -69,6 +84,9 @@ function Start-ProgressRecord {
         }
     }
     finally {
+        if ($screen.Close) {
+            Invoke-Safely -Source "Display $($screen.Name)" -ScriptBlock { & $screen.Close }
+        }
         if ($collector.OwnsSession -and $collector.Session) {
             Remove-CimSession -CimSession $collector.Session -ErrorAction SilentlyContinue
         }
