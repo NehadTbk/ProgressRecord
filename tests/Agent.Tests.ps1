@@ -213,6 +213,7 @@ Describe 'Start-ProgressRecord' {
         $script:ProgressRecordLogFolder = Join-Path $TestDrive ([guid]::NewGuid())
         $script:display = Get-TestDisplay
         Mock Read-ProgressRecordConfig { Get-TestConfig }
+        Mock Get-ProgressRecordCredential { }
         Mock New-Collector { Get-TestCollector }
         Mock Update-Collector { }
         Mock New-BitsAdapter { Get-TestAdapter -Name 'Bits' }
@@ -233,6 +234,21 @@ Describe 'Start-ProgressRecord' {
         Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1
         Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw |
             Should -Match 'Agent started Computers=Central-PC,PR-VM01 '
+    }
+
+    It 'logs a remote PC without a saved credential, never the central PC' {
+        Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1
+        $log = Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw
+        $log | Should -Match '\[Computer PR-VM01\] No saved credential'
+        $log | Should -Not -Match '\[Computer Central-PC\]'
+    }
+
+    It 'logs a broken credential file and keeps running' {
+        Mock Get-ProgressRecordCredential { throw 'broken file' }
+        Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 2 -WarningAction SilentlyContinue
+        $script:display.Lines | Should -HaveCount 2
+        Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw |
+            Should -Match '\[Error\] \[Computer PR-VM01\] broken file'
     }
 
     It 'only sleeps what is left of the interval' {

@@ -88,6 +88,15 @@ function Start-ProgressRecord {
                 DryRun    = $dryRun
             })
 
+        # Say it at the start when a PC has no credential or a broken one. Never stops the agent
+        foreach ($computer in $computers | Where-Object { -not $_.IsCentral }) {
+            Invoke-Safely -Source "Computer $($computer.Name)" -ScriptBlock {
+                if (-not (Get-ProgressRecordCredential -ComputerName $computer.Name)) {
+                    Write-ProgressRecordLog -Source "Computer $($computer.Name)" -Message 'No saved credential, the Windows login of the agent is used'
+                }
+            }
+        }
+
         while ($MaxRounds -eq 0 -or $round -lt $MaxRounds) {
             if ($screen.IsClosed -and (& $screen.IsClosed)) {
                 Write-ProgressRecordLog -Source 'Agent' -Message 'The display was closed'

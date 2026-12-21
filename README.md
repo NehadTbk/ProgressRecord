@@ -31,6 +31,20 @@ ProgressRecord is a PowerShell automation tool for Windows that tracks downloads
 | `docs` | Documentation |
 | `.github/workflows` | The CI workflow |
 
+## Credentials for the other PCs
+
+The agent connects to the other PCs with a username and password that you save once per PC. Run this on the central PC, as the same user that runs the agent:
+
+```powershell
+Import-Module .\src\ProgressRecord\ProgressRecord.psd1
+Save-ProgressRecordCredential -ComputerName PR-VM01
+```
+
+- The file goes in `%LOCALAPPDATA%\ProgressRecord\credentials`, never in the config or the repo.
+- Windows encrypts the password. Only the user who saved it can read it back, and only on that PC. The username is readable.
+- A PC without a saved credential is reached with the Windows login of the agent, which is enough in a domain.
+- Run the command again after a password change.
+
 ## Development
 
 Set up a new PC with the setup script. It installs PowerShell 7, Git, VS Code, Arduino IDE 2, Pester and PSScriptAnalyzer:
