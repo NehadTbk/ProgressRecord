@@ -8,6 +8,10 @@ function Start-ProgressRecord {
         Agent.LocalIntervalSeconds runs one round: measure the speeds, read the
         downloads, send the JSON line to the display and handle its buttons.
 
+        The other PCs in the config are read in the background, every
+        Agent.RemoteIntervalSeconds. The agent never waits for them, so a PC that is slow
+        or off doesn't hold up this one. The display shows this PC for now.
+
         A slow round doesn't push the next one back: the agent only waits for what is
         left of the interval.
 
@@ -72,6 +76,7 @@ function Start-ProgressRecord {
     }
 
     $collector = $null
+    $poller = $null
     $screen = $null
     $stopwatch = [System.Diagnostics.Stopwatch]::new()
     $round = 0
@@ -88,14 +93,8 @@ function Start-ProgressRecord {
                 DryRun    = $dryRun
             })
 
-        # Say it at the start when a PC has no credential or a broken one. Never stops the agent
-        foreach ($computer in $computers | Where-Object { -not $_.IsCentral }) {
-            Invoke-Safely -Source "Computer $($computer.Name)" -ScriptBlock {
-                if (-not (Get-ProgressRecordCredential -ComputerName $computer.Name)) {
-                    Write-ProgressRecordLog -Source "Computer $($computer.Name)" -Message 'No saved credential, the Windows login of the agent is used'
-                }
-            }
-        }
+        # The other PCs: connects in the background, so the display never waits for them
+        $poller = Invoke-Safely -Source 'Poller' -ScriptBlock { New-ComputerPoller -Computers $computers }
 
         while ($MaxRounds -eq 0 -or $round -lt $MaxRounds) {
             if ($screen.IsClosed -and (& $screen.IsClosed)) {
@@ -104,6 +103,9 @@ function Start-ProgressRecord {
             }
             $stopwatch.Restart()
             $round++
+            if ($poller) {
+                $null = Invoke-Safely -Source 'Poller' -ScriptBlock { Invoke-PollerRound -Poller $poller -DryRun:$dryRun }
+            }
             $null = Invoke-AgentRound -Collector $collector -Adapters $adapters -Display $screen -DryRun:$dryRun
 
             $wait = $interval - $stopwatch.Elapsed
@@ -115,6 +117,9 @@ function Start-ProgressRecord {
     finally {
         if ($screen -and $screen.Close) {
             Invoke-Safely -Source "Display $($screen.Name)" -ScriptBlock { & $screen.Close }
+        }
+        if ($poller) {
+            $null = Invoke-Safely -Source 'Poller' -ScriptBlock { Stop-ComputerPoller -Poller $poller }
         }
         if ($collector -and $collector.OwnsSession -and $collector.Session) {
             # Our own session, also closed in a dry run

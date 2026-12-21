@@ -213,7 +213,9 @@ Describe 'Start-ProgressRecord' {
         $script:ProgressRecordLogFolder = Join-Path $TestDrive ([guid]::NewGuid())
         $script:display = Get-TestDisplay
         Mock Read-ProgressRecordConfig { Get-TestConfig }
-        Mock Get-ProgressRecordCredential { }
+        # Never connect to a real PC from a test
+        Mock New-ComputerPoller { @{ Pool = $null; Targets = @() } }
+        Mock Stop-ComputerPoller { }
         Mock New-Collector { Get-TestCollector }
         Mock Update-Collector { }
         Mock New-BitsAdapter { Get-TestAdapter -Name 'Bits' }
@@ -236,19 +238,20 @@ Describe 'Start-ProgressRecord' {
             Should -Match 'Agent started Computers=Central-PC,PR-VM01 '
     }
 
-    It 'logs a remote PC without a saved credential, never the central PC' {
-        Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1
-        $log = Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw
-        $log | Should -Match '\[Computer PR-VM01\] No saved credential'
-        $log | Should -Not -Match '\[Computer Central-PC\]'
+    It 'reads the other PCs every round and closes them at the end' {
+        Mock Invoke-PollerRound { }
+        Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 3
+        Should -Invoke New-ComputerPoller -Times 1 -Exactly -ParameterFilter { $Computers.Name -contains 'PR-VM01' }
+        Should -Invoke Invoke-PollerRound -Times 3 -Exactly
+        Should -Invoke Stop-ComputerPoller -Times 1 -Exactly
     }
 
-    It 'logs a broken credential file and keeps running' {
-        Mock Get-ProgressRecordCredential { throw 'broken file' }
+    It 'keeps following this PC when <_> fails' -ForEach 'New-ComputerPoller', 'Invoke-PollerRound' {
+        Mock $_ { throw 'poller broken' }
         Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 2 -WarningAction SilentlyContinue
         $script:display.Lines | Should -HaveCount 2
         Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw |
-            Should -Match '\[Error\] \[Computer PR-VM01\] broken file'
+            Should -Match '\[Error\] \[Poller\] poller broken'
     }
 
     It 'only sleeps what is left of the interval' {

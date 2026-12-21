@@ -9,9 +9,9 @@ BeforeAll {
     . "$srcFolder\Helpers\Test-IsAdministrator.ps1"
     . "$srcFolder\Adapters\Test-AdapterContract.ps1"
     . "$srcFolder\Adapters\New-ProgressItem.ps1"
-    . "$srcFolder\Adapters\Bits\Get-BitsJobInfo.ps1"
+    . "$srcFolder\Remote\Get-BitsJobInfo.ps1"
     . "$srcFolder\Adapters\Bits\ConvertTo-BitsProgressItem.ps1"
-    . "$srcFolder\Adapters\Bits\Invoke-BitsJobAction.ps1"
+    . "$srcFolder\Remote\Invoke-BitsJobAction.ps1"
     . "$srcFolder\Adapters\Bits\New-BitsAdapter.ps1"
 
     $unknownSize = [uint64]::MaxValue
@@ -250,5 +250,38 @@ Describe 'New-BitsAdapter' {
         $adapter = New-BitsAdapter -AllUsers $true
         & $adapter.Pause '11111111-1111-1111-1111-111111111111' | Should -BeTrue
         Should -Invoke Suspend-BitsTransfer -Times 1 -Exactly
+    }
+}
+
+Describe 'New-BitsAdapter for another PC' {
+    BeforeEach {
+        $latest = @{ Jobs = @(); Time = $null }
+        $adapter = New-BitsAdapter -Latest $latest
+    }
+
+    It 'follows the contract and only reads progress' {
+        Test-AdapterContract -Adapter $adapter | Should -BeTrue
+        $adapter.Supports | Should -HaveCount 0
+    }
+
+    It 'uses the jobs it is given, never BITS on this PC' {
+        Mock Get-BitsTransfer { throw 'read BITS on this PC' }
+        $latest.Jobs = @(Get-FakeJobInfo -Bytes 250)
+        $latest.Time = Get-Date
+        $items = @(& $adapter.GetProgress)
+        $items | Should -HaveCount 1
+        $items[0].BytesDone | Should -Be 250
+    }
+
+    It 'works out the speed from the time the jobs were read' {
+        $start = Get-Date
+        $latest.Jobs = @(Get-FakeJobInfo -Bytes 100); $latest.Time = $start
+        $null = & $adapter.GetProgress
+        $latest.Jobs = @(Get-FakeJobInfo -Bytes 700); $latest.Time = $start.AddSeconds(3)
+        (& $adapter.GetProgress).Speed | Should -Be 200
+    }
+
+    It 'returns nothing without jobs' {
+        @(& $adapter.GetProgress) | Should -HaveCount 0
     }
 }
