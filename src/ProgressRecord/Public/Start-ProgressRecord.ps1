@@ -63,6 +63,7 @@ function Start-ProgressRecord {
         $script:ProgressRecordLogFolder = $config.Agent.LogFolder
     }
 
+    $computers = @(Get-ProgressRecordComputer -Config $config)
     $interval = [timespan]::FromSeconds($config.Agent.LocalIntervalSeconds)
     $dryRun = if ($PSBoundParameters.ContainsKey('DryRun')) { [bool]$DryRun } else { [bool]$config.Agent.DryRun }
     # -WhatIf (or No at -Confirm) also means dry run: then actions on downloads are only logged
@@ -81,9 +82,10 @@ function Start-ProgressRecord {
         $screen = if ($Display -eq 'Virtual') { Start-VirtualDisplay } else { New-ConsoleDisplay }
 
         Write-ProgressRecordLog -Source 'Agent' -Message 'Agent started' -Data ([ordered]@{
-                Adapters = ($adapters.Name -join ',')
-                Display  = $screen.Name
-                DryRun   = $dryRun
+                Computers = ($computers.Name -join ',')
+                Adapters  = ($adapters.Name -join ',')
+                Display   = $screen.Name
+                DryRun    = $dryRun
             })
 
         while ($MaxRounds -eq 0 -or $round -lt $MaxRounds) {

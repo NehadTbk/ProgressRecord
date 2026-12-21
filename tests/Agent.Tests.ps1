@@ -36,6 +36,15 @@ BeforeAll {
         }
     }
 
+    # The example config, so the tests use the same shape as a real one
+    function Get-TestConfig {
+        param([bool]$DryRun = $false, [string]$LogFolder)
+        $config = Get-Content -Path "$PSScriptRoot\..\config\settings.example.json" -Raw | ConvertFrom-Json
+        $config.Agent.DryRun = $DryRun
+        if ($LogFolder) { $config.Agent | Add-Member -NotePropertyName LogFolder -NotePropertyValue $LogFolder }
+        $config
+    }
+
     # A display that keeps the lines it gets and hands out the given commands once
     function Get-TestDisplay {
         param([string[]]$Commands = @())
@@ -203,9 +212,7 @@ Describe 'Start-ProgressRecord' {
     BeforeEach {
         $script:ProgressRecordLogFolder = Join-Path $TestDrive ([guid]::NewGuid())
         $script:display = Get-TestDisplay
-        Mock Read-ProgressRecordConfig {
-            [pscustomobject]@{ Agent = [pscustomobject]@{ DryRun = $false; LocalIntervalSeconds = 1; RemoteIntervalSeconds = 3 } }
-        }
+        Mock Read-ProgressRecordConfig { Get-TestConfig }
         Mock New-Collector { Get-TestCollector }
         Mock Update-Collector { }
         Mock New-BitsAdapter { Get-TestAdapter -Name 'Bits' }
@@ -220,6 +227,12 @@ Describe 'Start-ProgressRecord' {
         $log = Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw
         $log | Should -Match 'Agent started'
         $log | Should -Match 'Agent stopped Rounds=3'
+    }
+
+    It 'logs which PCs are in the config' {
+        Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1
+        Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw |
+            Should -Match 'Agent started Computers=Central-PC,PR-VM01 '
     }
 
     It 'only sleeps what is left of the interval' {
@@ -255,9 +268,7 @@ Describe 'Start-ProgressRecord' {
         $before = $script:ProgressRecordLogFolder
         $configFolder = Join-Path $TestDrive ([guid]::NewGuid())
         $script:configFolder = $configFolder
-        Mock Read-ProgressRecordConfig {
-            [pscustomobject]@{ Agent = [pscustomobject]@{ DryRun = $false; LocalIntervalSeconds = 1; RemoteIntervalSeconds = 3; LogFolder = $script:configFolder } }
-        }
+        Mock Read-ProgressRecordConfig { Get-TestConfig -LogFolder $script:configFolder }
         Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1
         Get-ChildItem -Path $configFolder -Filter *.log | Get-Content -Raw | Should -Match 'Agent stopped'
         $script:ProgressRecordLogFolder | Should -Be $before
@@ -284,9 +295,7 @@ Describe 'Start-ProgressRecord' {
         }
 
         It 'takes DryRun from the config' {
-            Mock Read-ProgressRecordConfig {
-                [pscustomobject]@{ Agent = [pscustomobject]@{ DryRun = $true; LocalIntervalSeconds = 1; RemoteIntervalSeconds = 3 } }
-            }
+            Mock Read-ProgressRecordConfig { Get-TestConfig -DryRun $true }
             Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1
             $script:adapter.Calls | Should -HaveCount 0
             Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw | Should -Match 'DryRun=True'
@@ -299,9 +308,7 @@ Describe 'Start-ProgressRecord' {
         }
 
         It 'turns off the dry run of the config with -DryRun:$false' {
-            Mock Read-ProgressRecordConfig {
-                [pscustomobject]@{ Agent = [pscustomobject]@{ DryRun = $true; LocalIntervalSeconds = 1; RemoteIntervalSeconds = 3 } }
-            }
+            Mock Read-ProgressRecordConfig { Get-TestConfig -DryRun $true }
             Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1 -DryRun:$false
             $script:adapter.Calls | Should -Be @('Pause job7')
         }
