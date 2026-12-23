@@ -13,7 +13,7 @@ function ConvertTo-BitsProgressItem {
             Transferred, Acknowledged   Done
           Cancelled jobs are skipped.
         - Finished jobs that the adapter never saw unfinished are skipped. Programs like
-          Edge leave their own finished jobs behind (decision 44), they are not ours to show.
+          Edge leave their own finished jobs behind (decision 32), they are not ours to show.
         - BITS gives no speed, so the speed is the change in bytes since the last poll,
           divided by the time between the two polls.
 

@@ -329,6 +329,11 @@ Describe 'The real pool' {
         $names | Should -Not -Contain 'FileSystem'
     }
 
+    It 'never closes a runspace that is free, the connections opened in it would close too' {
+        $pool.GetMaxRunspaces() | Should -Be 2
+        $pool.GetMinRunspaces() | Should -Be $pool.GetMaxRunspaces()
+    }
+
     It 'passes on the real error of a failed job' {
         $job = Start-PollerJob -Pool $pool -Command 'Get-Command' -Parameters @{ Name = 'No-SuchCommand'; ErrorAction = 'Stop' }
         Wait-TestJob -Job $job

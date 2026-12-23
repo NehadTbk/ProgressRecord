@@ -6,7 +6,7 @@ function Invoke-BitsJobAction {
     .DESCRIPTION
         Finds the job by its JobId and runs the action on the PC itself. Only returns
         $true, never the job object, so in M3 it runs inside Invoke-Command on the other
-        PCs (decision 42). Written for Windows PowerShell 5.1.
+        PCs (decision 30). Written for Windows PowerShell 5.1.
 
         Throws when there is no job with that id. Dry run and error handling are done by
         the caller (Invoke-AdapterAction), so this function always really acts.

@@ -12,8 +12,12 @@ function New-PollerPool {
         on Central-PC (11 ms without it). That was the reason for the slow first rounds
         in M0 test 5. So code in the pool can't use files.
 
+        All runspaces stay open until the pool closes. Otherwise PowerShell closes the ones
+        that are free after 15 minutes, and with them the connections opened in them, while
+        the agent still uses those.
+
     .PARAMETER Size
-        The most runspaces that can be open at the same time.
+        How many runspaces the pool has, so how much work can run at the same time.
 
     .EXAMPLE
         $pool = New-PollerPool -Size 4
@@ -43,7 +47,7 @@ function New-PollerPool {
         $initial.Commands.Add([System.Management.Automation.Runspaces.SessionStateFunctionEntry]::new($name, [string]$functions[$name]))
     }
 
-    $pool = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateRunspacePool(1, $Size, $initial, $Host)
+    $pool = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateRunspacePool($Size, $Size, $initial, $Host)
     $pool.Open()
     # The comma keeps PowerShell from trying to unroll the pool
     , $pool
