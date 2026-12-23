@@ -10,13 +10,24 @@ function Invoke-PollerRound {
 
         For every other PC:
 
-        1. Is its background work ready? A new connection is kept. A new sample goes to
+        1. Old connections are closed, one at a time.
+        2. Is its background work ready? A new connection is kept. A new sample goes to
            the collector and the BITS adapter of that PC, and its state is built again.
-        2. Not ready after LateSeconds? That is logged once.
-        3. Nothing running and is it time (IntervalSeconds)? The next read starts.
+        3. Not ready after LateSeconds? That is logged once. After 10 seconds the PC counts
+           as offline or lost, and the read is stopped and left behind, so a new
+           connection can be tried. The first read after connecting gets 30 seconds,
+           because Windows can need 8 seconds to load its speed counters. Connecting gets
+           60 seconds, because it can take 40 seconds before Windows says why it failed.
+        4. Nothing running? A PC without a good connection is connected again, at most
+           every 30 seconds. Otherwise the next read starts when it is time
+           (IntervalSeconds).
 
-        A failure is logged when it starts and when it is over, not every round. A PC
-        that could not be reached stays unread until it is connected again.
+        After a refused login the next try is 15 minutes later, or as soon as the
+        credential is saved again. Windows can lock an account after 10 wrong passwords in
+        10 minutes, and that would lock out the user of that PC too.
+
+        The log only gets changes: a PC that goes offline or comes back, and each reason
+        it can't be connected once.
 
     .PARAMETER Poller
         The poller from New-ComputerPoller.
@@ -41,41 +52,131 @@ function Invoke-PollerRound {
         [switch]$DryRun
     )
 
+    $offlineSeconds = 10
+    $firstReadSeconds = 30
+    $connectSeconds = 60
+    $refusedMinutes = 15
+
     foreach ($target in $Poller.Targets) {
         $computerSource = "Computer $($target.Name)"
+
+        # Work that was left behind. Its connections can only be closed when it has ended
+        if ($target.Abandoned -and $target.Abandoned.Handle.IsCompleted) {
+            $old = $target.Abandoned
+            $target.Abandoned = $null
+            if ($old.Sessions) { $target.ToClose.Enqueue($old.Sessions) }
+            try {
+                $answer = Receive-PollerJob -Job $old
+                # It did connect after all, but too late
+                if ($old.Command -eq 'Open-ComputerSession' -and $answer.CimSession) { $target.ToClose.Enqueue($answer) }
+            }
+            catch {
+                Write-Verbose "Old work for $($target.Name) ended without an answer: $($_.Exception.Message)"
+            }
+        }
+        if (-not $target.Abandoned -and $target.ToClose.Count -gt 0) {
+            $close = $target.ToClose.Dequeue()
+            $target.Abandoned = Start-PollerJob -Pool $Poller.Pool -Command 'Close-ComputerSession' -Parameters @{
+                CimSession = $close.CimSession
+                PSSession  = $close.PSSession
+            }
+        }
 
         if ($target.Job -and $target.Job.Handle.IsCompleted) {
             $job = $target.Job
             $target.Job = $null
+            $connecting = $job.Command -eq 'Open-ComputerSession'
             try {
                 $answer = Receive-PollerJob -Job $job
-                if ($job.Command -eq 'Open-ComputerSession') {
+                if (-not $connecting) {
+                    Update-PollerTarget -Target $target -Sample $answer -DryRun:$DryRun
+                }
+                elseif ($answer.Problem) {
+                    if ($target.Logged.Add($answer.Problem)) {
+                        Write-ProgressRecordLog -Level Error -Source $computerSource -Message "Could not connect: $($answer.Message)"
+                    }
+                    if ($answer.Problem -eq 'LoginRefused') {
+                        $target.LoginRefused = $true
+                        $target.NextConnect = (Get-Date).AddMinutes($refusedMinutes)
+                    }
+                    Update-ComputerStatus -Target $target -Answered $false -Reason 'could not connect again'
+                }
+                else {
                     $target.CimSession = $answer.CimSession
                     $target.PSSession = $answer.PSSession
                     $target.NextRead = [datetime]::MinValue
-                    Write-ProgressRecordLog -Source $computerSource -Message 'Connected'
-                }
-                else {
-                    Update-PollerTarget -Target $target -Sample $answer -DryRun:$DryRun
+                    $target.FirstRead = $true
                 }
             }
             catch {
-                $what = if ($job.Command -eq 'Open-ComputerSession') { 'Could not connect' } else { 'Could not read' }
-                Write-ProgressRecordLog -Level Error -Source $computerSource -Message "${what}: $($_.Exception.Message)"
+                $what = if ($connecting) { 'Could not connect' } else { 'Could not read' }
+                if ($target.Logged.Add($what)) {
+                    Write-ProgressRecordLog -Level Error -Source $computerSource -Message "${what}: $($_.Exception.Message)"
+                }
+                $target.Broken = $true
+                Update-ComputerStatus -Target $target -Answered $false -Reason $what.ToLowerInvariant()
             }
-        }
-
-        if ($target.Job) {
-            if (-not $target.LateLogged -and ((Get-Date) - $target.JobStarted).TotalSeconds -gt $LateSeconds) {
-                $target.LateLogged = $true
-                $doing = if ($target.Job.Command -eq 'Open-ComputerSession') { 'connecting' } else { 'reading' }
-                Write-ProgressRecordLog -Level Warning -Source $computerSource -Message "No answer after $LateSeconds seconds while $doing, still waiting"
-            }
-            continue
         }
 
         $now = Get-Date
-        if ($target.CimSession -and $target.PSSession -and $now -ge $target.NextRead) {
+        if ($target.Job) {
+            $connecting = $target.Job.Command -eq 'Open-ComputerSession'
+            $seconds = ($now - $target.JobStarted).TotalSeconds
+            $limit = if ($connecting) { $connectSeconds }
+            elseif ($target.FirstRead) { $firstReadSeconds }
+            else { $offlineSeconds }
+
+            if ($target.Status -eq 'online' -and -not $target.LateLogged -and $seconds -gt $LateSeconds) {
+                $target.LateLogged = $true
+                $doing = if ($connecting) { 'connecting' } else { 'reading' }
+                Write-ProgressRecordLog -Level Warning -Source $computerSource -Message "No answer after $LateSeconds seconds while $doing, still waiting"
+            }
+            # Also while it is connected again because one of its connections was gone
+            if ($target.Status -eq 'online' -and $seconds -gt $offlineSeconds) {
+                Update-ComputerStatus -Target $target -Answered $false -Reason "no answer for $offlineSeconds seconds"
+            }
+            if ($seconds -le $limit) { continue }
+
+            if (($connecting -or $target.FirstRead) -and $target.Logged.Add('NoAnswer')) {
+                Write-ProgressRecordLog -Level Error -Source $computerSource -Message "Could not connect: no answer for $limit seconds"
+            }
+
+            # Only one at a time is left behind, so a PC never takes more than its two
+            # runspaces. Until then this work is waited for
+            if ($target.Abandoned) { continue }
+            [void]$target.Job.Shell.BeginStop($null, $null)
+            if (-not $connecting) {
+                $target.Job.Sessions = @{ CimSession = $target.CimSession; PSSession = $target.PSSession }
+                $target.CimSession = $null
+                $target.PSSession = $null
+            }
+            $target.Abandoned = $target.Job
+            $target.Job = $null
+        }
+
+        if ($target.LoginRefused) {
+            $path = Get-ProgressRecordCredentialPath -ComputerName $target.Name
+            if ([System.IO.File]::GetLastWriteTimeUtc($path) -ne $target.CredentialTime) {
+                $target.LoginRefused = $false
+                $target.NextConnect = $now
+                # A new credential that is refused too must be logged again
+                [void]$target.Logged.Remove('LoginRefused')
+            }
+        }
+
+        $connected = $target.CimSession -and $target.PSSession
+        if ((-not $connected -or $target.Broken) -and $now -ge $target.NextConnect) {
+            try {
+                Connect-PollerTarget -Pool $Poller.Pool -Target $target
+            }
+            catch {
+                if ($target.Logged.Add('Credential')) {
+                    Write-ProgressRecordLog -Level Error -Source $computerSource -Message $_.Exception.Message
+                }
+                Update-ComputerStatus -Target $target -Answered $false -Reason 'could not connect again'
+            }
+        }
+        elseif ($connected -and $now -ge $target.NextRead) {
             $target.Job = Start-PollerJob -Pool $Poller.Pool -Command 'Read-ComputerSample' -Parameters @{
                 CimSession     = $target.CimSession
                 PSSession      = $target.PSSession

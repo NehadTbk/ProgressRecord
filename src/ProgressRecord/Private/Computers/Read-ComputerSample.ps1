@@ -12,6 +12,9 @@ function Read-ComputerSample {
                                the jobs could not be read
         - Time                 when the jobs were read
         - Errors               one text per part that failed, empty when all went well
+        - Answered             false when every part failed
+        - Broken               true when one of the two connections seems to be gone, so
+                               the PC must be connected again. The other one can still work
 
         The parts are apart from each other, so a failed speed doesn't hide the downloads.
 
@@ -40,7 +43,7 @@ function Read-ComputerSample {
     )
 
     $ErrorActionPreference = 'Stop'
-    $sample = @{ NetBytes = 0.0; DiskBytes = 0.0; Jobs = $null; Time = $null; Errors = @() }
+    $sample = @{ NetBytes = 0.0; DiskBytes = 0.0; Jobs = $null; Time = $null; Errors = @(); Answered = $true; Broken = $false }
 
     try { $sample.NetBytes = Get-NetworkBytesPerSecond -CimSession $CimSession -ExcludeAdapter $ExcludeAdapter }
     catch { $sample.Errors += "network speed: $($_.Exception.Message)" }
@@ -58,5 +61,10 @@ function Read-ComputerSample {
     }
     catch { $sample.Errors += "BITS: $($_.Exception.Message)" }
 
+    $speedsFailed = @($sample.Errors -notlike 'BITS:*').Count -eq 2
+    $jobsFailed = $null -eq $sample.Jobs
+    $sample.Answered = -not ($speedsFailed -and $jobsFailed)
+    # BITS itself can also fail on a PC, then the connection is still open
+    $sample.Broken = $speedsFailed -or ($jobsFailed -and $PSSession.State -ne 'Opened')
     $sample
 }

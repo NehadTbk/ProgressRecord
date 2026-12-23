@@ -4,18 +4,19 @@ function Stop-ComputerPoller {
         Closes the connections to the other PCs and the pool.
 
     .DESCRIPTION
-        Work that is still running is told to stop and gets WaitMilliseconds for that, for
-        all PCs together. Then the connections are closed, also the ones of a connect that
-        was ready but not picked up yet, so no sessions stay open on the other PCs.
+        Work that is still running is told to stop. Then the connections are closed in the
+        background, also the ones of a connect that was ready but not picked up yet, so no
+        sessions stay open on the other PCs. Both steps get WaitMilliseconds, for all PCs
+        together.
 
         Doesn't wait longer for a PC that doesn't answer, because Windows can keep trying
-        for 4 minutes (M0 test 5). Its connections are left to close by themselves.
+        for 4 minutes. Its connections are left to close by themselves.
 
     .PARAMETER Poller
         The poller from New-ComputerPoller.
 
     .PARAMETER WaitMilliseconds
-        How long running work gets to stop.
+        How long running work gets to stop, and then how long closing may take.
 
     .EXAMPLE
         Stop-ComputerPoller -Poller $poller
@@ -31,47 +32,71 @@ function Stop-ComputerPoller {
         [int]$WaitMilliseconds = 1000
     )
 
+    function Wait-PollerJob([object[]]$Jobs, [int]$Milliseconds) {
+        $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+        while (@($Jobs.Handle.IsCompleted) -contains $false -and $stopwatch.ElapsedMilliseconds -lt $Milliseconds) {
+            Start-Sleep -Milliseconds 20
+        }
+    }
+
+    if (-not $Poller.Pool) { return }
+
     # All of them first, so the PCs stop at the same time
-    $running = @($Poller.Targets | Where-Object { $_.Job -and -not $_.Job.Handle.IsCompleted })
-    foreach ($target in $running) {
-        [void]$target.Job.Shell.BeginStop($null, $null)
-    }
-    $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
-    while ($running.Job.Handle.IsCompleted -contains $false -and $stopwatch.ElapsedMilliseconds -lt $WaitMilliseconds) {
-        Start-Sleep -Milliseconds 20
-    }
+    $running = @(foreach ($target in $Poller.Targets) {
+            foreach ($job in $target.Job, $target.Abandoned) {
+                if (-not $job) { continue }
+                # Closing is what has to happen anyway, so that one may finish
+                if (-not $job.Handle.IsCompleted -and $job.Command -ne 'Close-ComputerSession') {
+                    [void]$job.Shell.BeginStop($null, $null)
+                }
+                $job
+            }
+        })
+    Wait-PollerJob -Jobs $running -Milliseconds $WaitMilliseconds
 
     $busy = $false
-    foreach ($target in $Poller.Targets) {
-        $sessions = @($target)
-        if ($target.Job) {
-            if (-not $target.Job.Handle.IsCompleted) {
-                $busy = $true
-                continue
-            }
-            try {
-                $answer = Receive-PollerJob -Job $target.Job
-                if ($target.Job.Command -eq 'Open-ComputerSession') { $sessions += $answer }
-            }
-            catch {
-                Write-Verbose "Work for $($target.Name) ended without an answer: $($_.Exception.Message)"
+    $closing = @(foreach ($target in $Poller.Targets) {
+            $sessions = [System.Collections.Generic.List[object]]::new()
+            $readHangs = $false
+            foreach ($job in $target.Job, $target.Abandoned) {
+                if (-not $job) { continue }
+                if (-not $job.Handle.IsCompleted) {
+                    $busy = $true
+                    # Work that was left behind has its own old connections
+                    if ($job -eq $target.Job) { $readHangs = $true }
+                    continue
+                }
+                if ($job.Sessions) { $sessions.Add($job.Sessions) }
+                try {
+                    $answer = Receive-PollerJob -Job $job
+                    if ($job.Command -eq 'Open-ComputerSession') { $sessions.Add($answer) }
+                }
+                catch {
+                    Write-Verbose "Work for $($target.Name) ended without an answer: $($_.Exception.Message)"
+                }
             }
             $target.Job = $null
-        }
-        foreach ($open in $sessions) {
-            if ($open.CimSession) {
-                Remove-CimSession -CimSession $open.CimSession -ErrorAction SilentlyContinue -WhatIf:$false -Confirm:$false
-            }
-            if ($open.PSSession) {
-                Remove-PSSession -Session $open.PSSession -ErrorAction SilentlyContinue -WhatIf:$false -Confirm:$false
-            }
-        }
-        $target.CimSession = $null
-        $target.PSSession = $null
-    }
+            $target.Abandoned = $null
 
-    if ($Poller.Pool) {
-        if ($busy) { [void]$Poller.Pool.BeginClose($null, $null) }
-        else { $Poller.Pool.Dispose() }
-    }
+            # Closing the connections of a read that hangs would hang as well
+            if (-not $readHangs) {
+                $sessions.Add(@{ CimSession = $target.CimSession; PSSession = $target.PSSession })
+            }
+            while ($target.ToClose.Count -gt 0) { $sessions.Add($target.ToClose.Dequeue()) }
+            $target.CimSession = $null
+            $target.PSSession = $null
+            foreach ($open in $sessions) {
+                if ($open.CimSession -or $open.PSSession) {
+                    Start-PollerJob -Pool $Poller.Pool -Command 'Close-ComputerSession' -Parameters @{
+                        CimSession = $open.CimSession
+                        PSSession  = $open.PSSession
+                    }
+                }
+            }
+        })
+    Wait-PollerJob -Jobs $closing -Milliseconds $WaitMilliseconds
+    if (@($closing.Handle.IsCompleted) -contains $false) { $busy = $true }
+
+    if ($busy) { [void]$Poller.Pool.BeginClose($null, $null) }
+    else { $Poller.Pool.Dispose() }
 }

@@ -8,7 +8,12 @@ function Update-PollerTarget {
         builds its state, the same way as for the central PC. When the jobs could not be
         read, the downloads of the last time stay.
 
-        Errors in the sample are logged when they start and when they are over.
+        Errors in the sample are logged when they start and when they are over. When no
+        part could be read, the PC counts as offline or lost and nothing else changes.
+
+        When only the speeds fail, the PC is connected again once. When they also fail on
+        the new connection, the speed counters of that PC are the problem and connecting
+        again would not help.
 
     .PARAMETER Target
         The PC, one of the Targets of New-ComputerPoller.
@@ -34,6 +39,23 @@ function Update-PollerTarget {
 
         [switch]$DryRun
     )
+
+    $Target.Broken = $Sample.Broken
+    if (-not $Sample.Answered) {
+        Update-ComputerStatus -Target $Target -Answered $false -Reason ($Sample.Errors -join '; ')
+        return
+    }
+    Update-ComputerStatus -Target $Target -Answered $true
+
+    if (-not $Sample.Broken) {
+        $Target.NoSpeeds = $false
+    }
+    elseif ($null -ne $Sample.Jobs) {
+        # Broken while the jobs could be read: only the speeds fail
+        if ($Target.FirstRead) { $Target.NoSpeeds = $true }
+        if ($Target.NoSpeeds) { $Target.Broken = $false }
+    }
+    $Target.FirstRead = $false
 
     $failed = @($Sample.Errors).Count -gt 0
     if ($failed -and -not $Target.Failing) {

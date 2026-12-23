@@ -38,6 +38,7 @@ function New-PollerPool {
 
     $functions = @{
         'Open-ComputerSession'        = ${function:Open-ComputerSession}
+        'Close-ComputerSession'       = ${function:Close-ComputerSession}
         'Read-ComputerSample'         = ${function:Read-ComputerSample}
         'Get-NetworkBytesPerSecond'   = ${function:Get-NetworkBytesPerSecond}
         'Get-DiskWriteBytesPerSecond' = ${function:Get-DiskWriteBytesPerSecond}

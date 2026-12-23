@@ -18,7 +18,10 @@ BeforeAll {
     # What Read-ComputerSample returns
     function Get-TestSample {
         param([double]$NetBytes = 12500000, [object]$Jobs = @(), [string[]]$Errors = @())
-        @{ NetBytes = $NetBytes; DiskBytes = 1MB; Jobs = $Jobs; Time = Get-Date; Errors = $Errors }
+        @{
+            NetBytes = $NetBytes; DiskBytes = 1MB; Jobs = $Jobs; Time = Get-Date; Errors = $Errors
+            Answered = $true; Broken = $false
+        }
     }
 
     function Get-TestJobInfo {
@@ -35,6 +38,15 @@ BeforeAll {
         $Target.Job.Answer = $Answer
         $Target.Job.Failure = $Failure
         $Target.Job.Handle.IsCompleted = $true
+    }
+
+    # What Read-ComputerSample returns when nothing could be read
+    function Get-FailedSample {
+        $sample = Get-TestSample -Errors 'network speed: x', 'disk speed: x', 'BITS: x'
+        $sample.Jobs = $null
+        $sample.Answered = $false
+        $sample.Broken = $true
+        $sample
     }
 
     function Get-TestLog {
@@ -55,7 +67,8 @@ Describe 'Poller' {
         # Nothing runs in the background: the test decides when the work is ready
         Mock Start-PollerJob {
             $script:started.Add($Command)
-            @{ Command = $Command; Parameters = $Parameters; Handle = @{ IsCompleted = $false }; Answer = $null; Failure = '' }
+            $shell = [pscustomobject]@{ Stopped = 0 } | Add-Member ScriptMethod BeginStop { $this.Stopped++ } -PassThru
+            @{ Command = $Command; Parameters = $Parameters; Shell = $shell; Handle = @{ IsCompleted = $false }; Answer = $null; Failure = '' }
         }
         Mock Receive-PollerJob { if ($Job.Failure) { throw $Job.Failure }; $Job.Answer }
     }
@@ -92,9 +105,11 @@ Describe 'Poller' {
 
         It 'warns when a PC has no saved credential and still tries' {
             Mock Get-ProgressRecordCredential { }
-            $null = New-ComputerPoller -Computers @(Get-TestComputer)
+            $poller = New-ComputerPoller -Computers @(Get-TestComputer)
             Get-TestLog | Should -Match '\[Warning\] \[Computer PC-A\] No saved credential'
             $script:started | Should -HaveCount 1
+            # An empty credential can't be passed on, connecting then always fails
+            $poller.Targets[0].Job.Parameters.Keys | Should -Be @('ComputerName')
         }
 
         It 'warns when a PC is not in TrustedHosts' {
@@ -173,10 +188,13 @@ Describe 'Poller' {
         }
 
         It 'logs a late answer once' {
+            $a.Status = 'online'
+            Complete-TestJob -Target $a -Answer $connected
+            Invoke-PollerRound -Poller $poller
             $a.JobStarted = (Get-Date).AddSeconds(-4)
             Invoke-PollerRound -Poller $poller
             Invoke-PollerRound -Poller $poller
-            [regex]::Matches((Get-TestLog), 'No answer after 3 seconds while connecting') | Should -HaveCount 1
+            [regex]::Matches((Get-TestLog), 'No answer after 3 seconds while reading') | Should -HaveCount 1
         }
 
         It 'logs a PC it could not connect to and goes on with the others' {
@@ -186,6 +204,215 @@ Describe 'Poller' {
             Get-TestLog | Should -Match '\[Error\] \[Computer PC-A\] Could not connect: PC is off'
             $a.Job | Should -BeNullOrEmpty
             $b.Job.Command | Should -Be 'Read-ComputerSample'
+        }
+    }
+
+    Context 'Online status and reconnecting' {
+        BeforeEach {
+            $poller = New-ComputerPoller -Computers @(Get-TestComputer -Name 'PC-A', 'PC-B')
+            $a = $poller.Targets[0]
+            $b = $poller.Targets[1]
+
+            # PC-A is online with a running download, and its next read has started
+            Complete-TestJob -Target $a -Answer @{ CimSession = 'cim 1'; PSSession = 'pss 1' }
+            Invoke-PollerRound -Poller $poller
+            Complete-TestJob -Target $a -Answer (Get-TestSample -Jobs @(Get-TestJobInfo))
+            $a.NextRead = [datetime]::MinValue
+            Invoke-PollerRound -Poller $poller
+
+            function Get-StartCount([string]$Command) { @($script:started | Where-Object { $_ -eq $Command }).Count }
+        }
+
+        It 'is online after the first answer, not already when connected' {
+            $a.Status | Should -Be 'online'
+            Complete-TestJob -Target $b -Answer $connected
+            Invoke-PollerRound -Poller $poller
+            $b.Status | Should -Be 'offline'
+        }
+
+        It 'is still online after 9 seconds without an answer' {
+            $a.JobStarted = (Get-Date).AddSeconds(-9)
+            Invoke-PollerRound -Poller $poller
+            $a.Status | Should -Be 'online'
+            $a.Abandoned | Should -BeNullOrEmpty
+        }
+
+        It 'is lost after 10 seconds, stops the read and connects again' {
+            $read = $a.Job
+            $a.JobStarted = (Get-Date).AddSeconds(-11)
+            $a.NextConnect = [datetime]::MinValue
+            Invoke-PollerRound -Poller $poller
+            $a.Status | Should -Be 'lost'
+            $a.State.Status | Should -Be 'lost'
+            $read.Shell.Stopped | Should -Be 1
+            $a.Abandoned | Should -Be $read
+            $a.Job.Command | Should -Be 'Open-ComputerSession'
+            $b.Status | Should -Be 'offline'
+        }
+
+        It 'gives the first read after connecting 30 seconds' {
+            Complete-TestJob -Target $b -Answer $connected
+            Invoke-PollerRound -Poller $poller
+            $read = $b.Job
+            $b.JobStarted = (Get-Date).AddSeconds(-25)
+            Invoke-PollerRound -Poller $poller
+            $b.Job | Should -Be $read
+            $b.JobStarted = (Get-Date).AddSeconds(-31)
+            Invoke-PollerRound -Poller $poller
+            $b.Abandoned | Should -Be $read
+            Get-TestLog | Should -Match '\[Computer PC-B\] Could not connect: no answer for 30 seconds'
+        }
+
+        It 'closes the old connections only after the read that hangs has ended' {
+            $a.JobStarted = (Get-Date).AddSeconds(-11)
+            Invoke-PollerRound -Poller $poller
+            Invoke-PollerRound -Poller $poller
+            Get-StartCount 'Close-ComputerSession' | Should -Be 0
+            $a.Abandoned.Failure = 'stopped'
+            $a.Abandoned.Handle.IsCompleted = $true
+            Invoke-PollerRound -Poller $poller
+            $a.Abandoned.Command | Should -Be 'Close-ComputerSession'
+            $a.Abandoned.Parameters.CimSession | Should -Be 'cim 1'
+            $a.Abandoned.Parameters.PSSession | Should -Be 'pss 1'
+        }
+
+        It 'never leaves two things behind at the same time' {
+            $first = $a.Job
+            $a.JobStarted = (Get-Date).AddSeconds(-11)
+            $a.NextConnect = [datetime]::MinValue
+            Invoke-PollerRound -Poller $poller
+            $connect = $a.Job
+            $a.JobStarted = (Get-Date).AddSeconds(-61)
+            $a.NextConnect = [datetime]::MinValue
+            Invoke-PollerRound -Poller $poller
+            Invoke-PollerRound -Poller $poller
+            $a.Abandoned | Should -Be $first
+            $a.Job | Should -Be $connect
+            $connect.Shell.Stopped | Should -Be 0
+        }
+
+        It 'closes a connection that came after it was given up' {
+            $connect = $b.Job
+            $b.JobStarted = (Get-Date).AddSeconds(-59)
+            Invoke-PollerRound -Poller $poller
+            $b.Job | Should -Be $connect
+            $b.JobStarted = (Get-Date).AddSeconds(-61)
+            Invoke-PollerRound -Poller $poller
+            $b.Abandoned.Answer = @{ CimSession = 'late cim'; PSSession = 'late pss' }
+            $b.Abandoned.Handle.IsCompleted = $true
+            Invoke-PollerRound -Poller $poller
+            $b.Abandoned.Command | Should -Be 'Close-ComputerSession'
+            $b.Abandoned.Parameters.CimSession | Should -Be 'late cim'
+        }
+
+        It 'comes back online with the new connection' {
+            Complete-TestJob -Target $a -Answer (Get-FailedSample)
+            $a.NextConnect = [datetime]::MinValue
+            Invoke-PollerRound -Poller $poller
+            $a.Status | Should -Be 'lost'
+            Complete-TestJob -Target $a -Answer @{ CimSession = 'cim 2'; PSSession = 'pss 2' }
+            Invoke-PollerRound -Poller $poller
+            $a.Job.Parameters.CimSession | Should -Be 'cim 2'
+            $a.Status | Should -Be 'lost'
+            Complete-TestJob -Target $a -Answer (Get-TestSample -Jobs @(Get-TestJobInfo -Bytes 600))
+            Invoke-PollerRound -Poller $poller
+            $a.Status | Should -Be 'online'
+            $a.State.Status | Should -Be 'downloading'
+            $a.State.Focus.BytesDone | Should -Be 600
+        }
+
+        It 'stays online and connects again when only one connection is gone' {
+            $half = Get-TestSample -Errors 'BITS: session closed'
+            $half.Jobs = $null
+            $half.Broken = $true
+            Complete-TestJob -Target $a -Answer $half
+            $a.NextConnect = [datetime]::MinValue
+            Invoke-PollerRound -Poller $poller
+            $a.Status | Should -Be 'online'
+            $a.Job.Command | Should -Be 'Open-ComputerSession'
+            $a.ToClose.Peek().CimSession | Should -Be 'cim 1'
+
+            $a.JobStarted = (Get-Date).AddSeconds(-11)
+            Invoke-PollerRound -Poller $poller
+            $a.Status | Should -Be 'lost'
+            $a.Job.Command | Should -Be 'Open-ComputerSession'
+        }
+
+        It 'stops connecting again when a new connection does not bring the speeds back' {
+            $noSpeeds = Get-TestSample -Jobs @(Get-TestJobInfo) -Errors 'network speed: x', 'disk speed: x'
+            $noSpeeds.Broken = $true
+            # The first time it connects again, because the connection can be the reason
+            Complete-TestJob -Target $a -Answer $noSpeeds
+            $a.NextConnect = [datetime]::MinValue
+            Invoke-PollerRound -Poller $poller
+            $a.Job.Command | Should -Be 'Open-ComputerSession'
+            Complete-TestJob -Target $a -Answer $connected
+            Invoke-PollerRound -Poller $poller
+
+            foreach ($read in 1..3) {
+                Complete-TestJob -Target $a -Answer $noSpeeds
+                $a.NextConnect = [datetime]::MinValue
+                $a.NextRead = [datetime]::MinValue
+                Invoke-PollerRound -Poller $poller
+                $a.Job.Command | Should -Be 'Read-ComputerSample'
+            }
+            $a.Status | Should -Be 'online'
+
+            # Once the speeds work, a new failure counts again
+            Complete-TestJob -Target $a -Answer (Get-TestSample)
+            $a.NextRead = [datetime]::MinValue
+            Invoke-PollerRound -Poller $poller
+            Complete-TestJob -Target $a -Answer $noSpeeds
+            Invoke-PollerRound -Poller $poller
+            $a.Job.Command | Should -Be 'Open-ComputerSession'
+        }
+
+        It 'waits 30 seconds between two tries and logs the same problem once' {
+            foreach ($try in 1..3) {
+                Complete-TestJob -Target $b -Answer @{ Problem = 'NameNotFound'; Message = 'The name PC-B was not found' }
+                Invoke-PollerRound -Poller $poller
+                $b.Job | Should -BeNullOrEmpty
+                ($b.NextConnect - (Get-Date)).TotalSeconds | Should -BeGreaterThan 20
+                $b.NextConnect = [datetime]::MinValue
+                Invoke-PollerRound -Poller $poller
+                $b.Job.Command | Should -Be 'Open-ComputerSession'
+            }
+            [regex]::Matches((Get-TestLog), 'Could not connect: The name PC-B was not found') | Should -HaveCount 1
+        }
+
+        It 'waits 15 minutes after a refused login, or until the credential is saved again' {
+            $refused = @{ Problem = 'LoginRefused'; Message = 'PC-B refused the login' }
+            $file = Join-Path $TestDrive "$([guid]::NewGuid()).xml"
+            $script:credentialFile = $file
+            Mock Get-ProgressRecordCredentialPath { $script:credentialFile }
+
+            Complete-TestJob -Target $b -Answer $refused
+            Invoke-PollerRound -Poller $poller
+            $b.CredentialTime = [System.IO.File]::GetLastWriteTimeUtc($file)
+            ($b.NextConnect - (Get-Date)).TotalMinutes | Should -BeGreaterThan 14
+            Invoke-PollerRound -Poller $poller
+            $b.Job | Should -BeNullOrEmpty
+
+            Set-Content -Path $file -Value 'saved again'
+            Invoke-PollerRound -Poller $poller
+            $b.Job.Command | Should -Be 'Open-ComputerSession'
+            Complete-TestJob -Target $b -Answer $refused
+            Invoke-PollerRound -Poller $poller
+            $b.Job | Should -BeNullOrEmpty
+            [regex]::Matches((Get-TestLog), 'PC-B refused the login') | Should -HaveCount 2
+        }
+
+        It 'tries a broken credential file again after 30 seconds and logs it once' {
+            Complete-TestJob -Target $b -Failure 'x'
+            Mock Get-ProgressRecordCredential { throw 'broken file' }
+            foreach ($try in 1..2) {
+                $b.NextConnect = [datetime]::MinValue
+                Invoke-PollerRound -Poller $poller
+                Invoke-PollerRound -Poller $poller
+            }
+            # Once at the start and once per try
+            Should -Invoke Get-ProgressRecordCredential -Times 3 -Exactly -ParameterFilter { $ComputerName -eq 'PC-B' } -Scope It
+            [regex]::Matches((Get-TestLog), 'broken file') | Should -HaveCount 1
         }
     }
 
@@ -204,6 +431,14 @@ Describe 'Poller' {
             [regex]::Matches((Get-TestLog), 'Could not read BITS: no answer') | Should -HaveCount 1
         }
 
+        It 'keeps the last state apart from the status when nothing could be read' {
+            Update-PollerTarget -Target $target -Sample (Get-FailedSample)
+            $target.Status | Should -Be 'lost'
+            $target.Broken | Should -BeTrue
+            $target.State.Items | Should -HaveCount 1
+            $target.Collector.Buffer | Should -HaveCount 1
+        }
+
         It 'logs when reading works again' {
             Update-PollerTarget -Target $target -Sample (Get-TestSample -Errors 'disk speed: x')
             Update-PollerTarget -Target $target -Sample (Get-TestSample)
@@ -219,54 +454,76 @@ Describe 'Poller' {
 
     Context 'Stop-ComputerPoller' {
         BeforeEach {
-            Mock Remove-CimSession { } -RemoveParameterType CimSession
-            Mock Remove-PSSession { } -RemoveParameterType Session
             $script:calls = [System.Collections.Generic.List[string]]::new()
+            $script:closed = [System.Collections.Generic.List[string]]::new()
+            $script:closeHangs = $false
             $pool = [pscustomobject]@{}
             $pool | Add-Member ScriptMethod BeginClose { $script:calls.Add('BeginClose') }
             $pool | Add-Member ScriptMethod Dispose { $script:calls.Add('Dispose') }
+            Mock Start-PollerJob {
+                $script:closed.Add("$($Parameters.CimSession)+$($Parameters.PSSession)")
+                @{ Command = $Command; Handle = @{ IsCompleted = -not $script:closeHangs }; Answer = $null; Failure = '' }
+            }
 
             # Background work that stops when asked, or keeps hanging
             function Get-TestJob {
-                param([string]$Command = 'Read-ComputerSample', [bool]$Ready, [bool]$Hangs, [object]$Answer)
+                param([string]$Command = 'Read-ComputerSample', [bool]$Ready, [bool]$Hangs, [object]$Answer, [object]$Sessions)
                 $handle = @{ IsCompleted = $Ready }
                 $shell = [pscustomobject]@{ Handle = $handle; Hangs = $Hangs }
                 $shell | Add-Member ScriptMethod BeginStop { $script:calls.Add('BeginStop'); if (-not $this.Hangs) { $this.Handle.IsCompleted = $true } }
-                @{ Command = $Command; Shell = $shell; Handle = $handle; Answer = $Answer; Failure = '' }
+                @{ Command = $Command; Shell = $shell; Handle = $handle; Answer = $Answer; Failure = ''; Sessions = $Sessions }
+            }
+            function Get-TestTarget {
+                param([object]$Job, [object]$Abandoned, [string]$Id = 'A')
+                @{
+                    Name = "PC-$Id"; Job = $Job; Abandoned = $Abandoned; CimSession = "cim $Id"; PSSession = "pss $Id"
+                    ToClose = [System.Collections.Generic.Queue[object]]::new()
+                }
             }
         }
 
         It 'closes the connections of a PC with nothing running' {
-            Stop-ComputerPoller -Poller @{ Pool = $pool; Targets = @(@{ Job = $null; CimSession = 'cim'; PSSession = 'pss' }) }
-            Should -Invoke Remove-CimSession -Times 1 -Exactly -ParameterFilter { $CimSession -eq 'cim' }
-            Should -Invoke Remove-PSSession -Times 1 -Exactly -ParameterFilter { $Session -eq 'pss' }
+            Stop-ComputerPoller -Poller @{ Pool = $pool; Targets = @(Get-TestTarget) }
+            $script:closed | Should -Be @('cim A+pss A')
             $script:calls | Should -Be @('Dispose')
         }
 
         It 'stops a read that is running and then closes the connections' {
-            Stop-ComputerPoller -Poller @{ Pool = $pool; Targets = @(@{ Job = Get-TestJob; CimSession = 'cim'; PSSession = 'pss' }) }
-            Should -Invoke Remove-CimSession -Times 1 -Exactly
-            Should -Invoke Remove-PSSession -Times 1 -Exactly
+            Stop-ComputerPoller -Poller @{ Pool = $pool; Targets = @(Get-TestTarget -Job (Get-TestJob)) }
+            $script:closed | Should -Be @('cim A+pss A')
             $script:calls | Should -Be @('BeginStop', 'Dispose')
         }
 
-        It 'closes a connection that was ready but not picked up yet' {
-            $job = Get-TestJob -Command 'Open-ComputerSession' -Ready $true -Answer @{ CimSession = 'new cim'; PSSession = 'new pss' }
-            Stop-ComputerPoller -Poller @{ Pool = $pool; Targets = @(@{ Job = $job; CimSession = $null; PSSession = $null }) }
-            Should -Invoke Remove-CimSession -Times 1 -Exactly -ParameterFilter { $CimSession -eq 'new cim' }
-            Should -Invoke Remove-PSSession -Times 1 -Exactly -ParameterFilter { $Session -eq 'new pss' }
+        It 'closes a connection that was ready but not picked up yet, and old ones' {
+            $target = Get-TestTarget -Job (Get-TestJob -Command 'Open-ComputerSession' -Ready $true -Answer @{ CimSession = 'new cim'; PSSession = 'new pss' })
+            $target.CimSession = $null
+            $target.PSSession = $null
+            $target.Abandoned = Get-TestJob -Ready $true -Sessions @{ CimSession = 'hung cim'; PSSession = 'hung pss' }
+            $target.ToClose.Enqueue(@{ CimSession = 'old cim'; PSSession = 'old pss' })
+            Stop-ComputerPoller -Poller @{ Pool = $pool; Targets = @($target) }
+            $script:closed | Sort-Object | Should -Be @('hung cim+hung pss', 'new cim+new pss', 'old cim+old pss')
         }
 
-        It 'does not keep waiting for a PC that hangs, and still closes the others' {
+        It 'does not keep waiting for <What>, and still closes the others' -ForEach @(
+            @{ What = 'a read that hangs'; Key = 'Job'; Closed = @('cim B+pss B') }
+            # That one hangs on its old connections, the new ones work
+            @{ What = 'work that was left behind'; Key = 'Abandoned'; Closed = @('cim A+pss A', 'cim B+pss B') }
+        ) {
+            $hung = Get-TestTarget
+            $hung[$Key] = Get-TestJob -Hangs $true
             $watch = [System.Diagnostics.Stopwatch]::StartNew()
-            Stop-ComputerPoller -WaitMilliseconds 100 -Poller @{ Pool = $pool; Targets = @(
-                    @{ Job = Get-TestJob -Hangs $true; CimSession = 'cim A'; PSSession = 'pss A' }
-                    @{ Job = $null; CimSession = 'cim B'; PSSession = 'pss B' }
-                )
-            }
+            Stop-ComputerPoller -WaitMilliseconds 100 -Poller @{ Pool = $pool; Targets = @($hung, (Get-TestTarget -Id 'B')) }
             $watch.Elapsed.TotalSeconds | Should -BeLessThan 5
             $script:calls | Should -Be @('BeginStop', 'BeginClose')
-            Should -Invoke Remove-PSSession -Times 1 -Exactly -ParameterFilter { $Session -eq 'pss B' }
+            $script:closed | Should -Be $Closed
+        }
+
+        It 'does not keep waiting for a connection that does not close' {
+            $script:closeHangs = $true
+            $watch = [System.Diagnostics.Stopwatch]::StartNew()
+            Stop-ComputerPoller -WaitMilliseconds 100 -Poller @{ Pool = $pool; Targets = @(Get-TestTarget) }
+            $watch.Elapsed.TotalSeconds | Should -BeLessThan 5
+            $script:calls | Should -Be @('BeginClose')
         }
     }
 }
@@ -304,6 +561,23 @@ Describe 'Read-ComputerSample' {
         $null -eq $failed.Jobs | Should -BeTrue
         $failed.Errors | Should -Be 'BITS: no answer'
     }
+
+    It 'is <Expected> when <What>' -ForEach @(
+        @{ What = 'all went well'; Speeds = $true; Jobs = $true; State = 'Opened'; Expected = 'answered' }
+        @{ What = 'only BITS fails on that PC'; Speeds = $true; Jobs = $false; State = 'Opened'; Expected = 'answered' }
+        @{ What = 'the PSSession is gone'; Speeds = $true; Jobs = $false; State = 'Broken'; Expected = 'answered, broken' }
+        @{ What = 'the CimSession is gone'; Speeds = $false; Jobs = $true; State = 'Opened'; Expected = 'answered, broken' }
+        @{ What = 'nothing works'; Speeds = $false; Jobs = $false; State = 'Broken'; Expected = 'broken' }
+    ) {
+        if (-not $Speeds) {
+            Mock Get-NetworkBytesPerSecond { throw 'x' }
+            Mock Get-DiskWriteBytesPerSecond { throw 'x' }
+        }
+        if (-not $Jobs) { Mock Invoke-Command { throw 'x' } -RemoveParameterType Session }
+        $sample = Read-ComputerSample -CimSession 'cim' -PSSession ([pscustomobject]@{ State = $State })
+        $words = @(if ($sample.Answered) { 'answered' }; if ($sample.Broken) { 'broken' }) -join ', '
+        $words | Should -Be $Expected
+    }
 }
 
 Describe 'The real pool' {
@@ -316,10 +590,32 @@ Describe 'The real pool' {
     }
     AfterAll { $pool.Dispose() }
 
-    It 'knows <_>' -ForEach 'Open-ComputerSession', 'Read-ComputerSample', 'Get-NetworkBytesPerSecond', 'Get-DiskWriteBytesPerSecond', 'Get-BitsJobInfo', 'Get-CimInstance' {
+    It 'knows <_>' -ForEach 'Open-ComputerSession', 'Close-ComputerSession', 'Read-ComputerSample', 'Get-NetworkBytesPerSecond', 'Get-DiskWriteBytesPerSecond', 'Get-BitsJobInfo', 'Get-CimInstance' {
         $job = Start-PollerJob -Pool $pool -Command 'Get-Command' -Parameters @{ Name = $_; ErrorAction = 'Stop' }
         Wait-TestJob -Job $job
         (Receive-PollerJob -Job $job).Name | Should -Be $_
+    }
+
+    It 'connects without a saved credential, with the Windows login of the agent' {
+        $script:ProgressRecordLogFolder = Join-Path $TestDrive ([guid]::NewGuid())
+        Mock Write-Warning { }
+        Mock Get-ProgressRecordCredential { }
+        # The function in the pool, but with the names of the two cmdlets changed to stand-ins
+        Mock New-PollerPool { $script:standInPool }
+        $initial = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault2()
+        $initial.Providers.Remove('FileSystem', $null)
+        $code = [string]${function:Open-ComputerSession} -replace 'New-CimSession @connection', "'cim'" -replace 'New-PSSession @connection', "'pss'"
+        $initial.Commands.Add([System.Management.Automation.Runspaces.SessionStateFunctionEntry]::new('Open-ComputerSession', $code))
+        $script:standInPool = [runspacefactory]::CreateRunspacePool(1, 1, $initial, $Host)
+        $script:standInPool.Open()
+        try {
+            $job = (New-ComputerPoller -Computers @(Get-TestComputer)).Targets[0].Job
+            Wait-TestJob -Job $job
+            $answer = Receive-PollerJob -Job $job
+            $answer.Problem | Should -BeNullOrEmpty
+            $answer.PSSession | Should -Be 'pss'
+        }
+        finally { $script:standInPool.Dispose() }
     }
 
     It 'opens runspaces without checking the drives' {

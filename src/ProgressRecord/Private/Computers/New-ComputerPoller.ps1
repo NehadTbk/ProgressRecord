@@ -13,14 +13,26 @@ function New-ComputerPoller {
           - CimSession, PSSession   the connections, $null until they are open
           - Job, JobStarted         the work that runs in the background now, one at most
           - LateLogged              true when that job was already logged as late
-          - NextRead                when the PC may be read again
-          - Failing                 true while reading goes wrong, so it is logged once
+          - Abandoned               work that hung and was left behind, or old connections
+                                    that are being closed, one at most
+          - ToClose                 the old connections that still have to be closed
+          - Status                  online, offline or lost (Update-ComputerStatus)
+          - Broken                  true when the PC has to be connected again
+          - FirstRead               true until the first answer after connecting
+          - NoSpeeds                true when the speeds also fail on a new connection
+          - NextRead, NextConnect   when the PC may be read or connected again
+          - LoginRefused            true after a refused login, CredentialTime then tells
+                                    whether the credential was saved again
+          - Logged                  the problems that were logged since the PC was online
+          - Failing                 true while a part of the reading goes wrong, so it is
+                                    logged once
           - Collector, Latest, Adapters, Items, State
                                     the speeds and downloads of this PC, kept apart from
                                     the other PCs. State is $null until the first answer
 
         A missing credential or a PC that isn't in TrustedHosts gives a warning. A broken
-        credential file is logged as an error and that PC is left out of the reading.
+        credential file is logged as an error, and that PC stays offline until the file is
+        saved again.
 
     .PARAMETER Computers
         The PCs from Get-ProgressRecordComputer. The central PC is skipped, the agent
@@ -45,7 +57,7 @@ function New-ComputerPoller {
         return $poller
     }
 
-    # Two per PC: every PC has at most one job, the rest is room for the actions in M3.3
+    # Two per PC: one for its job, one for work that hangs or connections that are closed
     $poller.Pool = New-PollerPool -Size (2 * $remote.Count)
     try {
         $poller.Targets = @(foreach ($computer in $remote) {
@@ -58,7 +70,17 @@ function New-ComputerPoller {
                     Job             = $null
                     JobStarted      = $null
                     LateLogged      = $false
+                    Abandoned       = $null
+                    ToClose         = [System.Collections.Generic.Queue[object]]::new()
+                    Status          = 'offline'
+                    Broken          = $false
+                    FirstRead       = $true
+                    NoSpeeds        = $false
                     NextRead        = [datetime]::MinValue
+                    NextConnect     = [datetime]::MinValue
+                    LoginRefused    = $false
+                    CredentialTime  = [datetime]::MinValue
+                    Logged          = [System.Collections.Generic.HashSet[string]]::new()
                     Failing         = $false
                     Collector       = New-Collector -NoSession
                     Latest          = $latest
@@ -66,8 +88,13 @@ function New-ComputerPoller {
                     Items           = @()
                     State           = $null
                 }
-                $null = Invoke-Safely -Source "Computer $($target.Name)" -ScriptBlock {
+                try {
                     Connect-PollerTarget -Pool $poller.Pool -Target $target
+                }
+                catch {
+                    # Tried again every 30 seconds, so this one is not logged every time
+                    [void]$target.Logged.Add('Credential')
+                    Write-ProgressRecordLog -Level Error -Source "Computer $($target.Name)" -Message $_.Exception.Message
                 }
                 $target
             })

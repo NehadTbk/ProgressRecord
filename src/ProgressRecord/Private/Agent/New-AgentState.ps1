@@ -11,7 +11,8 @@ function New-AgentState {
                      from the collector
         - Items      every progress item of every adapter
         - Focus      the download the display shows and the buttons act on
-        - Status     idle, waiting, downloading, paused, done or failed (from Focus)
+        - Status     idle, waiting, downloading, paused, done or failed (from Focus).
+                     Another PC can also be offline or lost (Update-ComputerStatus)
         - TimeLeft   time left of Focus, or $null
         - Actions    the buttons that make sense now: what the focus adapter supports
                      and what fits the status (no Pause on a paused download)
