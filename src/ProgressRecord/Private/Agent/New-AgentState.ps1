@@ -76,7 +76,7 @@ function New-AgentState {
             $timeLeft = $focus.TimeLeft
         }
         elseif ($null -ne $focus.BytesTotal) {
-            $timeLeft = Get-TimeLeft -Collector $Collector -BytesLeft ([math]::Max(0, $focus.BytesTotal - $focus.BytesDone))
+            $timeLeft = Get-TimeLeft -Collector $Collector -BytesLeft ([math]::Max([long]0, $focus.BytesTotal - $focus.BytesDone))
         }
     }
 

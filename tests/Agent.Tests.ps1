@@ -131,6 +131,12 @@ Describe 'New-AgentState' {
         $state = New-AgentState -Collector $collector -Items @(Get-TestItem -Done 0 -Total 3000000) -Adapters @($adapter)
         $state.TimeLeft | Should -Be ([timespan]::FromSeconds(3))
     }
+
+    It 'also works out the time left of a download of 100 GB' {
+        foreach ($i in 1..5) { $collector.Buffer.Enqueue(800) }  # 100 000 000 bytes per second
+        $state = New-AgentState -Collector $collector -Items @(Get-TestItem -Done 0 -Total 100000000000) -Adapters @($adapter)
+        $state.TimeLeft | Should -Be ([timespan]::FromSeconds(1000))
+    }
 }
 
 Describe 'Invoke-AgentRound' {
