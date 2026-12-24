@@ -22,22 +22,26 @@ BeforeAll {
             Status   = 'downloading'
             TimeLeft = [timespan]::FromSeconds(79.2)
             Actions  = @('Pause', 'Cancel')
-            DryRun   = $false
         }
+    }
+
+    function Get-TestComputer {
+        param([object]$State = (Get-TestState))
+        , @(@{ Name = 'Central-PC'; Group = 'Main'; State = $State })
     }
 }
 
 Describe 'ConvertTo-ProgressRecordLine' {
     It 'builds the exact line for a known state' {
-        $expected = '{"net":133.9,"peak":140.1,"disk":29.2,"dlDone":399.5,"dlTotal":1740.0,"install":-1,"eta":80,"status":"downloading","name":"PR-test","id":"job1","actions":["Pause","Cancel"],"dryRun":false}'
-        ConvertTo-ProgressRecordLine -State (Get-TestState) | Should -BeExactly $expected
+        $expected = '{"net":133.9,"peak":140.1,"disk":29.2,"dlDone":399.5,"dlTotal":1740.0,"install":-1,"eta":80,"status":"downloading","name":"PR-test","id":"job1","actions":["Pause","Cancel"],"dryRun":false,"pc":"Central-PC","pcs":[{"name":"Central-PC","group":"Main","status":"downloading","net":133.9,"dlDone":399.5,"dlTotal":1740.0,"eta":80}]}'
+        ConvertTo-ProgressRecordLine -Computers (Get-TestComputer) | Should -BeExactly $expected
     }
 
     It 'writes a decimal point on a Dutch Windows' {
         $oldCulture = [cultureinfo]::CurrentCulture
         try {
             [cultureinfo]::CurrentCulture = 'nl-BE'
-            $line = ConvertTo-ProgressRecordLine -State (Get-TestState)
+            $line = ConvertTo-ProgressRecordLine -Computers (Get-TestComputer)
         }
         finally {
             [cultureinfo]::CurrentCulture = $oldCulture
@@ -47,8 +51,8 @@ Describe 'ConvertTo-ProgressRecordLine' {
     }
 
     It 'writes -1 for unknown values and empty texts without a download' {
-        $state = [ordered]@{ NetMbps = 0; PeakMbps = 0; DiskMBps = 0; Focus = $null; Status = 'idle'; TimeLeft = $null; Actions = @(); DryRun = $true }
-        $line = ConvertTo-ProgressRecordLine -State $state | ConvertFrom-Json
+        $state = [ordered]@{ NetMbps = 0; PeakMbps = 0; DiskMBps = 0; Focus = $null; Status = 'idle'; TimeLeft = $null; Actions = @() }
+        $line = ConvertTo-ProgressRecordLine -Computers (Get-TestComputer -State $state) -DryRun | ConvertFrom-Json
         $line.dlDone | Should -Be -1
         $line.dlTotal | Should -Be -1
         $line.eta | Should -Be -1
@@ -62,24 +66,71 @@ Describe 'ConvertTo-ProgressRecordLine' {
     It 'writes -1 as total when the size is unknown' {
         $state = Get-TestState
         $state.Focus = New-ProgressItem -Id 'job1' -Source 'Bits' -Status Downloading -BytesDone 1MB -Speed 0 -IsDone $false
-        (ConvertTo-ProgressRecordLine -State $state | ConvertFrom-Json).dlTotal | Should -Be -1
+        (ConvertTo-ProgressRecordLine -Computers (Get-TestComputer -State $state) | ConvertFrom-Json).dlTotal | Should -Be -1
     }
 
     It 'keeps one action as a list' {
         $state = Get-TestState
         $state.Actions = @('Resume')
-        ConvertTo-ProgressRecordLine -State $state | Should -Match '"actions":\["Resume"\]'
+        ConvertTo-ProgressRecordLine -Computers (Get-TestComputer -State $state) | Should -Match '"actions":\["Resume"\]'
     }
 
     It 'keeps the line on one line, also with a line break in the name' {
         $state = Get-TestState
         $state.Focus = New-ProgressItem -Id 'job1' -Source 'Bits' -Name "two`nlines" -Status Downloading -BytesDone 0 -Speed 0 -IsDone $false
-        ConvertTo-ProgressRecordLine -State $state | Should -Not -Match "`n"
+        ConvertTo-ProgressRecordLine -Computers (Get-TestComputer -State $state) | Should -Not -Match "`n"
     }
 
     It 'always has the keys in the same order' {
-        $keys = (ConvertTo-ProgressRecordLine -State (Get-TestState) | ConvertFrom-Json).PSObject.Properties.Name
-        $keys | Should -Be @('net', 'peak', 'disk', 'dlDone', 'dlTotal', 'install', 'eta', 'status', 'name', 'id', 'actions', 'dryRun')
+        $keys = (ConvertTo-ProgressRecordLine -Computers (Get-TestComputer) | ConvertFrom-Json).PSObject.Properties.Name
+        $keys | Should -Be @('net', 'peak', 'disk', 'dlDone', 'dlTotal', 'install', 'eta', 'status', 'name', 'id', 'actions', 'dryRun', 'pc', 'pcs')
+    }
+
+    Context 'several PCs' {
+        BeforeEach {
+            $other = Get-TestState
+            $other.Status = 'paused'
+            $other.Focus.Id = 'job2'
+            $other.TimeLeft = $null
+            $other.Actions = @('Resume', 'Cancel')
+            $computers = @(
+                @{ Name = 'Central-PC'; Group = 'Main'; State = Get-TestState }
+                @{ Name = 'PC-B'; Group = 'VMs'; State = $other }
+                # Never answered
+                @{ Name = 'PC-A'; Group = 'VMs'; State = $null }
+            )
+        }
+
+        It 'lists every PC in the order it gets them' {
+            $line = ConvertTo-ProgressRecordLine -Computers $computers | ConvertFrom-Json
+            $line.pcs.name | Should -Be @('Central-PC', 'PC-B', 'PC-A')
+            $line.pcs.status | Should -Be @('downloading', 'paused', 'offline')
+            $line.pcs[1].PSObject.Properties.Name | Should -Be @('name', 'group', 'status', 'net', 'dlDone', 'dlTotal', 'eta')
+            $line.pcs[2].dlDone | Should -Be -1
+            $line.pcs[2].eta | Should -Be -1
+        }
+
+        It 'gives the details of the chosen PC' {
+            $line = ConvertTo-ProgressRecordLine -Computers $computers -Selected 'pc-b' | ConvertFrom-Json
+            $line.pc | Should -BeExactly 'PC-B'
+            $line.id | Should -Be 'job2'
+            $line.status | Should -Be 'paused'
+            $line.actions | Should -Be @('Resume', 'Cancel')
+        }
+
+        It 'gives a PC that never answered no download and no buttons' {
+            $line = ConvertTo-ProgressRecordLine -Computers $computers -Selected 'PC-A' -DryRun | ConvertFrom-Json
+            $line.status | Should -Be 'offline'
+            $line.id | Should -BeExactly ''
+            @($line.actions) | Should -HaveCount 0
+            $line.net | Should -Be 0
+            $line.dryRun | Should -BeTrue
+        }
+
+        It 'gives the first PC without a choice or with an unknown one' {
+            (ConvertTo-ProgressRecordLine -Computers $computers | ConvertFrom-Json).pc | Should -Be 'Central-PC'
+            (ConvertTo-ProgressRecordLine -Computers $computers -Selected 'PC-X' | ConvertFrom-Json).pc | Should -Be 'Central-PC'
+        }
     }
 }
 
@@ -100,13 +151,19 @@ Describe 'ConvertFrom-DisplayCommand' {
         $parsed.Id | Should -BeExactly 'job1'
     }
 
+    It 'reads SHOW with the name of a PC' {
+        $parsed = ConvertFrom-DisplayCommand -Command 'SHOW PR-VM01'
+        $parsed.Action | Should -BeExactly 'Show'
+        $parsed.Id | Should -BeExactly 'PR-VM01'
+    }
+
     It 'keeps the case of the id' {
         (ConvertFrom-DisplayCommand -Command 'PAUSE 1F2e-AbC').Id | Should -BeExactly '1F2e-AbC'
     }
 
     It 'ignores and logs a command without a download id' {
         ConvertFrom-DisplayCommand -Command 'PAUSE' -WarningAction SilentlyContinue | Should -BeNullOrEmpty
-        Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw | Should -Match "Command without a download id ignored: 'PAUSE'"
+        Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw | Should -Match "Command without a download id or PC name ignored: 'PAUSE'"
     }
 
     It 'ignores and logs an unknown command' {

@@ -4,6 +4,11 @@ function Show-VirtualDisplayWindow {
         Builds and runs the window. Runs inside the window's own runspace, started by Start-VirtualDisplay.
 
     .DESCRIPTION
+        Two screens in one window: the overview with a row per PC, and the details of one
+        PC after a click on its row. The click also sends SHOW with the name of the PC.
+        Until a line about that PC comes in, the details only show what the row knows,
+        without the buttons.
+
         An error inside the window never shows the WinForms "unhandled exception" dialog:
         a normal error in the timer is kept in Sync.Error and the window keeps going, and
         an error that can't be handled (like Ctrl+C stopping PowerShell) ends the window
@@ -24,7 +29,12 @@ function Show-VirtualDisplayWindow {
         [System.Windows.Forms.Application]::SetUnhandledExceptionMode([System.Windows.Forms.UnhandledExceptionMode]::ThrowException)
 
         $script:sync = $Sync
-        $script:graph = [System.Collections.Generic.Queue[double]]::new()
+        # The last 60 speeds of every PC, so its graph is there right after the click
+        $script:graphs = @{}
+        # The rows of the overview, by the name of the PC
+        $script:rows = [ordered]@{}
+        # The PC on the detail screen, empty on the overview
+        $script:shownPc = ''
 
         $font = [System.Drawing.Font]::new('Segoe UI', 10)
         $bigFont = [System.Drawing.Font]::new('Segoe UI', 20, [System.Drawing.FontStyle]::Bold)
@@ -32,25 +42,48 @@ function Show-VirtualDisplayWindow {
 
         $form = [System.Windows.Forms.Form]::new()
         $form.Text = $Sync.Title
-        $form.ClientSize = [System.Drawing.Size]::new(480, 360)
+        $form.ClientSize = [System.Drawing.Size]::new(480, 404)
         $form.FormBorderStyle = 'FixedSingle'
         $form.MaximizeBox = $false
         $form.StartPosition = 'CenterScreen'
         $form.Font = $font
 
-        function Add-FormLabel([int]$X, [int]$Y, [int]$Width, $LabelFont) {
+        # The top line stays on both screens
+        $script:backButton = [System.Windows.Forms.Button]::new()
+        $script:backButton.Location = [System.Drawing.Point]::new(12, 8)
+        $script:backButton.Size = [System.Drawing.Size]::new(70, 28)
+        $script:backButton.Text = 'Back'
+        $script:backButton.Add_Click({ & $script:showScreen '' })
+        $form.Controls.Add($script:backButton)
+
+        $script:titleLabel = [System.Windows.Forms.Label]::new()
+        $script:titleLabel.Font = $boldFont
+        $script:titleLabel.Size = [System.Drawing.Size]::new(230, 26)
+        $form.Controls.Add($script:titleLabel)
+
+        $script:overviewPanel = [System.Windows.Forms.Panel]::new()
+        $script:detailPanel = [System.Windows.Forms.Panel]::new()
+        foreach ($panel in $script:overviewPanel, $script:detailPanel) {
+            $panel.Location = [System.Drawing.Point]::new(0, 44)
+            $panel.Size = [System.Drawing.Size]::new(480, 360)
+            $form.Controls.Add($panel)
+        }
+        # More PCs than fit get a scroll bar
+        $script:overviewPanel.AutoScroll = $true
+
+        function Add-FormLabel([int]$X, [int]$Y, [int]$Width, $LabelFont, $Parent = $script:detailPanel) {
             $label = [System.Windows.Forms.Label]::new()
             $label.Location = [System.Drawing.Point]::new($X, $Y)
             $label.Size = [System.Drawing.Size]::new($Width, 26)
             if ($LabelFont) { $label.Font = $LabelFont }
-            $form.Controls.Add($label)
+            $Parent.Controls.Add($label)
             $label
         }
 
         $script:nameLabel = Add-FormLabel 12 10 300 $boldFont
         $script:statusLabel = Add-FormLabel 320 10 148 $boldFont
         $script:statusLabel.TextAlign = 'TopRight'
-        $script:dryRunLabel = Add-FormLabel 320 34 148 $null
+        $script:dryRunLabel = Add-FormLabel 320 12 148 $null $form
         $script:dryRunLabel.TextAlign = 'TopRight'
         $script:dryRunLabel.ForeColor = [System.Drawing.Color]::DarkRed
         $script:dryRunLabel.Text = 'DRY RUN'
@@ -63,13 +96,13 @@ function Show-VirtualDisplayWindow {
         $script:downloadBar = [System.Windows.Forms.ProgressBar]::new()
         $script:downloadBar.Location = [System.Drawing.Point]::new(12, 114)
         $script:downloadBar.Size = [System.Drawing.Size]::new(300, 20)
-        $form.Controls.Add($script:downloadBar)
+        $script:detailPanel.Controls.Add($script:downloadBar)
         $script:downloadLabel = Add-FormLabel 320 114 148 $null
 
         $script:installBar = [System.Windows.Forms.ProgressBar]::new()
         $script:installBar.Location = [System.Drawing.Point]::new(12, 144)
         $script:installBar.Size = [System.Drawing.Size]::new(300, 20)
-        $form.Controls.Add($script:installBar)
+        $script:detailPanel.Controls.Add($script:installBar)
         $script:installLabel = Add-FormLabel 320 144 148 $null
 
         $script:etaLabel = Add-FormLabel 12 172 300 $null
@@ -81,7 +114,7 @@ function Show-VirtualDisplayWindow {
         $script:graphBox.BackColor = [System.Drawing.Color]::White
         $script:graphBox.Add_Paint({
                 param($control, $paintArgs)
-                $values = @($script:graph)
+                $values = @($script:graphs[$script:shownPc])
                 if ($values.Count -lt 2) { return }
                 $width = $control.ClientSize.Width
                 $height = $control.ClientSize.Height
@@ -96,7 +129,7 @@ function Show-VirtualDisplayWindow {
                 $paintArgs.Graphics.DrawLines($pen, [System.Drawing.PointF[]]$points)
                 $pen.Dispose()
             })
-        $form.Controls.Add($script:graphBox)
+        $script:detailPanel.Controls.Add($script:graphBox)
 
         $script:pauseButton = [System.Windows.Forms.Button]::new()
         $script:pauseButton.Location = [System.Drawing.Point]::new(330, 204)
@@ -107,14 +140,14 @@ function Show-VirtualDisplayWindow {
                 # With the id of the download on the screen, so the press can't reach another one
                 $script:sync.Commands.Enqueue("$command $($script:shownId)")
             })
-        $form.Controls.Add($script:pauseButton)
+        $script:detailPanel.Controls.Add($script:pauseButton)
 
         $script:cancelButton = [System.Windows.Forms.Button]::new()
         $script:cancelButton.Location = [System.Drawing.Point]::new(330, 284)
         $script:cancelButton.Size = [System.Drawing.Size]::new(138, 60)
         $script:cancelButton.Text = 'Cancel'
         $script:cancelButton.Add_Click({ $script:sync.Commands.Enqueue("CANCEL $($script:shownId)") })
-        $form.Controls.Add($script:cancelButton)
+        $script:detailPanel.Controls.Add($script:cancelButton)
 
         $script:form = $form
         $script:showView = {
@@ -122,7 +155,7 @@ function Show-VirtualDisplayWindow {
             $script:shownId = $view.Id
             $script:nameLabel.Text = $view.Name
             $script:statusLabel.Text = $view.StatusText
-            $script:dryRunLabel.Visible = $view.DryRun
+            $script:statusLabel.ForeColor = [System.Drawing.Color]::FromName($view.StatusColor)
             $script:netLabel.Text = $view.NetText
             $script:peakLabel.Text = $view.PeakText
             $script:diskLabel.Text = $view.DiskText
@@ -135,7 +168,83 @@ function Show-VirtualDisplayWindow {
             $script:pauseButton.Text = if ($view.ShowResume) { 'Resume' } else { 'Pause' }
             $script:cancelButton.Visible = $view.ShowCancel
         }
-        & $script:showView (Get-VirtualDisplayView -Line '')
+
+        # Goes to the details of a PC, or to the overview with an empty name
+        $script:showScreen = {
+            param([string]$Pc)
+            $script:shownPc = $Pc
+            $detail = $Pc -ne ''
+            if ($detail) {
+                # Start from an empty view: the id and the buttons on the screen can still be
+                # the ones of the PC before this one
+                $view = Get-VirtualDisplayView -Line ''
+                $known = $script:rows[$Pc].Known
+                foreach ($key in $known.Keys) { $view[$key] = $known[$key] }
+                & $script:showView $view
+                $script:graphBox.Invalidate()
+            }
+            $script:backButton.Visible = $detail
+            $script:titleLabel.Location = [System.Drawing.Point]::new($(if ($detail) { 90 } else { 12 }), 12)
+            $script:titleLabel.Text = if ($detail) { $Pc } else { 'All PCs' }
+            $script:detailPanel.Visible = $detail
+            $script:overviewPanel.Visible = -not $detail
+        }
+
+        $script:addRow = {
+            param([string]$Pc)
+            $panel = [System.Windows.Forms.Panel]::new()
+            $panel.Location = [System.Drawing.Point]::new(12, 8 + 84 * $script:rows.Count)
+            $panel.Size = [System.Drawing.Size]::new(436, 76)
+            $panel.BorderStyle = 'FixedSingle'
+            $panel.BackColor = [System.Drawing.Color]::White
+            $script:overviewPanel.Controls.Add($panel)
+
+            $row = @{
+                Name     = Add-FormLabel 8 6 260 $boldFont $panel
+                Status   = Add-FormLabel 276 6 150 $null $panel
+                Bar      = [System.Windows.Forms.ProgressBar]::new()
+                Net      = Add-FormLabel 8 48 110 $null $panel
+                Download = Add-FormLabel 118 48 160 $null $panel
+                Eta      = Add-FormLabel 282 48 144 $null $panel
+            }
+            $row.Name.Text = $Pc
+            $row.Status.TextAlign = 'TopRight'
+            $row.Eta.TextAlign = 'TopRight'
+            $row.Bar.Location = [System.Drawing.Point]::new(10, 34)
+            $row.Bar.Size = [System.Drawing.Size]::new(414, 10)
+            $panel.Controls.Add($row.Bar)
+
+            # A click counts on the whole row, so also on the texts and the bar in it
+            foreach ($control in @($panel) + @($panel.Controls)) {
+                $control.Tag = $Pc
+                $control.Cursor = [System.Windows.Forms.Cursors]::Hand
+                $control.Add_Click({
+                        $script:sync.Commands.Enqueue("SHOW $($this.Tag)")
+                        & $script:showScreen $this.Tag
+                    })
+            }
+            $script:rows[$Pc] = $row
+        }
+
+        $script:showOverview = {
+            param($computers)
+            foreach ($computer in $computers) {
+                if (-not $script:rows.Contains($computer.Name)) { & $script:addRow $computer.Name }
+                $row = $script:rows[$computer.Name]
+                $row.Known = @{} + $computer
+                # The Name of a row is the PC, on the detail screen it's the download
+                $row.Known.Remove('Name')
+                $row.Status.Text = $computer.StatusText
+                $row.Status.ForeColor = [System.Drawing.Color]::FromName($computer.StatusColor)
+                $row.Bar.Value = [math]::Max(0, $computer.DownloadPercent)
+                $row.Net.Text = $computer.NetText
+                $row.Download.Text = $computer.DownloadText
+                $row.Eta.Text = $computer.EtaText
+            }
+        }
+
+        $script:dryRunLabel.Visible = $false
+        & $script:showScreen ''
 
         # Every 200 ms: take the new lines, show the newest, add each speed to the graph
         $timer = [System.Windows.Forms.Timer]::new()
@@ -150,15 +259,25 @@ function Show-VirtualDisplayWindow {
                     $newest = $null
                     while ($script:sync.Lines.TryDequeue([ref]$line)) {
                         $view = Get-VirtualDisplayView -Line $line
-                        if ($view.Valid) {
-                            $script:graph.Enqueue($view.NetMbps)
-                            while ($script:graph.Count -gt 60) { [void]$script:graph.Dequeue() }
+                        # A line that can't be read changes nothing on the screen
+                        if (-not $view.Valid) { continue }
+                        foreach ($computer in $view.Computers) {
+                            if (-not $script:graphs.Contains($computer.Name)) {
+                                $script:graphs[$computer.Name] = [System.Collections.Generic.Queue[double]]::new()
+                            }
+                            $graph = $script:graphs[$computer.Name]
+                            $graph.Enqueue($computer.NetMbps)
+                            while ($graph.Count -gt 60) { [void]$graph.Dequeue() }
                         }
                         $newest = $view
                     }
                     if ($newest) {
-                        & $script:showView $newest
-                        $script:graphBox.Invalidate()
+                        $script:dryRunLabel.Visible = $newest.DryRun
+                        & $script:showOverview $newest.Computers
+                        if ($script:shownPc -and $newest.Pc -eq $script:shownPc) {
+                            & $script:showView $newest
+                            $script:graphBox.Invalidate()
+                        }
                     }
                 }
                 catch {

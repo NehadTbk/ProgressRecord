@@ -4,10 +4,13 @@ function Invoke-DisplayCommand {
         Handles one button press from the display.
 
     .DESCRIPTION
-        The same checks for the central PC and for the other PCs. The command only goes to
-        the adapter (Invoke-AdapterAction) when:
+        SHOW changes the PC on the detail screen, a name that isn't in the list is ignored.
 
-        - its id is still the focus download, so the one that was on the screen
+        PAUSE, RESUME and CANCEL are for the PC on the detail screen, with the same checks
+        for the central PC and the others. They only go to the adapter
+        (Invoke-AdapterAction) when:
+
+        - the id is still the focus download, so the one that was on the screen
         - it is one of the actions that make sense now
         - the PC answers. An offline or lost PC has no actions
 
@@ -16,12 +19,12 @@ function Invoke-DisplayCommand {
     .PARAMETER Command
         The text from the display, for example 'PAUSE <id>'.
 
-    .PARAMETER State
-        The state of the PC the command is for (New-AgentState). $null for a PC that
-        never answered.
+    .PARAMETER Computers
+        Every PC, the central one first. Each one is a hashtable with Name, State
+        (New-AgentState, or $null for a PC that never answered) and Adapters.
 
-    .PARAMETER Adapters
-        The adapters of that PC.
+    .PARAMETER Selection
+        A hashtable with the Name of the PC on the detail screen. SHOW changes it.
 
     .PARAMETER Source
         The name of the display in the log.
@@ -30,7 +33,7 @@ function Invoke-DisplayCommand {
         Only log what would happen.
 
     .EXAMPLE
-        Invoke-DisplayCommand -Command "PAUSE $id" -State $state -Adapters $adapters -Source 'Display Virtual'
+        Invoke-DisplayCommand -Command "PAUSE $id" -Computers $computers -Selection $selection -Source 'Display Virtual'
     #>
     [CmdletBinding()]
     [OutputType([void])]
@@ -41,12 +44,11 @@ function Invoke-DisplayCommand {
         [string]$Command,
 
         [Parameter(Mandatory)]
-        [AllowNull()]
-        [System.Collections.IDictionary]$State,
+        [ValidateNotNullOrEmpty()]
+        [object[]]$Computers,
 
         [Parameter(Mandatory)]
-        [AllowEmptyCollection()]
-        [object[]]$Adapters,
+        [System.Collections.IDictionary]$Selection,
 
         [Parameter(Mandatory)]
         [string]$Source,
@@ -58,23 +60,32 @@ function Invoke-DisplayCommand {
     if (-not $parsed) { return }
     $action = $parsed.Action
 
-    $focus = if ($State) { $State.Focus }
+    if ($action -eq 'Show') {
+        $computer = $Computers | Where-Object { $_.Name -eq $parsed.Id } | Select-Object -First 1
+        if ($computer) { $Selection.Name = $computer.Name }
+        else { Write-ProgressRecordLog -Level Warning -Source $Source -Message "Show ignored, there is no PC named '$($parsed.Id)'" }
+        return
+    }
+
+    $computer = $Computers | Where-Object { $_.Name -eq $Selection.Name } | Select-Object -First 1
+    $state = $computer.State
+    $focus = if ($state) { $state.Focus }
     # Only the download that was on the screen: when another one became the focus
     # since the button was pressed, the command is not passed on to it
     if (-not $focus -or $parsed.Id -ne $focus.Id) {
         Write-ProgressRecordLog -Source $Source -Message "$action ignored, the download is no longer on the display" -Data ([ordered]@{ Id = $parsed.Id })
         return
     }
-    if ($State.Status -in 'offline', 'lost') {
+    if ($state.Status -in 'offline', 'lost') {
         Write-ProgressRecordLog -Source $Source -Message "$action ignored, the PC of this download doesn't answer" -Data ([ordered]@{ Id = $parsed.Id })
         return
     }
-    if ($action -notin $State.Actions) {
+    if ($action -notin $state.Actions) {
         Write-ProgressRecordLog -Source $Source -Message "$action ignored, it does not fit the current download"
         return
     }
 
-    $adapter = $Adapters | Where-Object { $_.Name -eq $focus.Source } | Select-Object -First 1
+    $adapter = $computer.Adapters | Where-Object { $_.Name -eq $focus.Source } | Select-Object -First 1
     if (-not $adapter) {
         Write-ProgressRecordLog -Level Warning -Source $Source -Message "$action ignored, no adapter named '$($focus.Source)'"
         return

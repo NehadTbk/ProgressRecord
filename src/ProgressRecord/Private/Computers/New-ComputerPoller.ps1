@@ -9,7 +9,7 @@ function New-ComputerPoller {
 
         - Pool     the RunspacePool, or $null when there are no other PCs
         - Targets  one hashtable per other PC:
-          - Name, IntervalSeconds   from the config
+          - Name, Group, IntervalSeconds  from the config
           - CimSession, PSSession   the connections, $null until they are open
           - Job, JobStarted         the work that runs in the background now, one at most
           - LateLogged              true when that job was already logged as late
@@ -67,6 +67,7 @@ function New-ComputerPoller {
                 $actionQueue = [System.Collections.Generic.Queue[object]]::new()
                 $target = @{
                     Name            = $computer.Name
+                    Group           = $computer.Group
                     IntervalSeconds = $computer.IntervalSeconds
                     CimSession      = $null
                     PSSession       = $null

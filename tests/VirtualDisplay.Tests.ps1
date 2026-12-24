@@ -13,7 +13,7 @@ BeforeAll {
             status = 'downloading'; name = 'PR-test'; id = 'job1'; actions = @('Pause', 'Cancel'); dryRun = $false
         }
         foreach ($key in $Change.Keys) { $line[$key] = $Change[$key] }
-        $line | ConvertTo-Json -Compress
+        $line | ConvertTo-Json -Compress -Depth 3
     }
 }
 
@@ -94,6 +94,56 @@ Describe 'Get-VirtualDisplayView' {
         $view.DownloadText | Should -BeExactly ''
         $view.InstallText | Should -BeExactly ''
         $view.EtaText | Should -BeExactly ''
+    }
+
+    It 'gives one row per PC for the overview' {
+        $pcs = @(
+            @{ name = 'Central-PC'; group = 'Main'; status = 'downloading'; net = 149.6; dlDone = 512.0; dlTotal = 1024.0; eta = 51 }
+            @{ name = 'PC-A'; group = 'VMs'; status = 'idle'; net = 0.1; dlDone = -1; dlTotal = -1; eta = -1 }
+        )
+        $view = Get-VirtualDisplayView -Line (Get-TestLine -Change @{ pc = 'Central-PC'; pcs = $pcs })
+        $view.Pc | Should -Be 'Central-PC'
+        $view.Computers.Name | Should -Be @('Central-PC', 'PC-A')
+        $row = $view.Computers[0]
+        $row.StatusText | Should -Be 'Downloading'
+        $row.NetText | Should -Be '149.6 Mbps'
+        $row.NetMbps | Should -Be 149.6
+        $row.DownloadText | Should -Be '512 MB of 1.0 GB'
+        $row.DownloadPercent | Should -Be 50
+        $row.EtaText | Should -Be '0:51 left'
+        $view.Computers[1].StatusText | Should -Be 'No downloads'
+        $view.Computers[1].DownloadText | Should -BeExactly ''
+        $view.Computers[1].EtaText | Should -BeExactly ''
+    }
+
+    It 'shows a <Status> PC with its last download but without a speed' -ForEach @(
+        @{ Status = 'lost'; Text = 'Lost' }
+        @{ Status = 'offline'; Text = 'Offline' }
+    ) {
+        $change = @{ status = $Status; net = 0; dlDone = 512.0; dlTotal = 1024.0; eta = -1; actions = @() }
+        $row = @{ name = 'PC-A'; group = 'VMs' } + $change
+        $view = Get-VirtualDisplayView -Line (Get-TestLine -Change ($change + @{ pc = 'PC-A'; pcs = @($row) }))
+        foreach ($shown in $view, $view.Computers[0]) {
+            $shown.StatusText | Should -Be $Text
+            $shown.NetText | Should -Be '-'
+            $shown.DownloadPercent | Should -Be 50
+            $shown.EtaText | Should -BeExactly ''
+        }
+        $view.ShowPause | Should -BeFalse
+        $view.ShowCancel | Should -BeFalse
+    }
+
+    It 'shows no download texts for a PC that never answered' {
+        $view = Get-VirtualDisplayView -Line (Get-TestLine -Change @{ status = 'offline'; dlDone = -1; dlTotal = -1; eta = -1; name = ''; id = ''; actions = @() })
+        $view.DownloadText | Should -BeExactly ''
+        $view.InstallText | Should -BeExactly ''
+    }
+
+    It 'gives <Status> a colour that exists' -ForEach @(
+        'idle', 'waiting', 'downloading', 'paused', 'done', 'failed', 'offline', 'lost' | ForEach-Object { @{ Status = $_ } }
+    ) {
+        $color = (Get-VirtualDisplayView -Line (Get-TestLine -Change @{ status = $Status })).StatusColor
+        [System.Drawing.Color]::FromName($color).IsKnownColor | Should -BeTrue
     }
 
     It 'shows No data for a broken line instead of throwing' {

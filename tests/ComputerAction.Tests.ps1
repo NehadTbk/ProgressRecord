@@ -35,7 +35,7 @@ BeforeAll {
     # A button press on the screen of this PC
     function Send-TestCommand {
         param([object]$Target, [string]$Command = 'PAUSE job1', [switch]$DryRun)
-        Invoke-DisplayCommand -Command $Command -State $Target.State -Adapters $Target.Adapters -Source 'Display Test' -DryRun:$DryRun
+        Invoke-DisplayCommand -Command $Command -Computers $poller.Targets -Selection @{ Name = $Target.Name } -Source 'Display Test' -DryRun:$DryRun
     }
 }
 

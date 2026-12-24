@@ -1,7 +1,7 @@
 function ConvertFrom-DisplayCommand {
     <#
     .SYNOPSIS
-        Turns a command from a display into an adapter action and the download it is meant for.
+        Turns a command from a display into an action and the download or PC it is meant for.
 
     .DESCRIPTION
         A display sends PAUSE, RESUME or CANCEL followed by a space and the id of the
@@ -12,10 +12,13 @@ function ConvertFrom-DisplayCommand {
         screen: when another download has become the focus in the meantime, the agent
         ignores the command instead of acting on the wrong download.
 
+        SHOW followed by the name of a PC asks for the details of that PC, for example
+        "SHOW PR-VM01".
+
         Returns an object with Action (Pause, Resume or Cancel, the action names of the
-        adapter contract) and Id. Anything else (a broken serial line, a typo, a command
-        without an id) returns nothing and is logged as a warning, so a bad command never
-        reaches an adapter.
+        adapter contract, or Show) and Id (the download, or the name of the PC). Anything
+        else (a broken serial line, a typo, a command without an id) returns nothing and
+        is logged as a warning, so a bad command never reaches an adapter.
 
     .PARAMETER Command
         The text the display sent.
@@ -37,6 +40,7 @@ function ConvertFrom-DisplayCommand {
         'PAUSE' { 'Pause' }
         'RESUME' { 'Resume' }
         'CANCEL' { 'Cancel' }
+        'SHOW' { 'Show' }
     }
 
     if (-not $action) {
@@ -44,7 +48,7 @@ function ConvertFrom-DisplayCommand {
         return
     }
     if ([string]::IsNullOrWhiteSpace($id)) {
-        Write-ProgressRecordLog -Level Warning -Source 'Display' -Message "Command without a download id ignored: '$Command'"
+        Write-ProgressRecordLog -Level Warning -Source 'Display' -Message "Command without a download id or PC name ignored: '$Command'"
         return
     }
 

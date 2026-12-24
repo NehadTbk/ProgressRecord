@@ -4,7 +4,7 @@
 
 ProgressRecord is a PowerShell automation tool for Windows that tracks downloads and installs, runs automations like auto-shutdown, and shows live progress on a physical status touch display.
 
-> **Status:** in development. The project structure, tests and CI are set up. The module is being built step by step. The agent already follows BITS downloads on this PC and shows them on the virtual display, with pause, resume and cancel and a dry run mode. It also reads the other PCs from the config in the background, but the display doesn't show them yet.
+> **Status:** in development. The project structure, tests and CI are set up. The module is being built step by step. The agent already follows BITS downloads on this PC and shows them on the virtual display, with pause, resume and cancel and a dry run mode. It also follows the other PCs from the config, and the display shows an overview of all PCs with the details of one PC after a click.
 
 ## What it will do
 

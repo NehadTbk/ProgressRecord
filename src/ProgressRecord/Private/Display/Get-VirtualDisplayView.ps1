@@ -8,10 +8,14 @@ function Get-VirtualDisplayView {
         function test what the window shows. It only reads the JSON line, never the
         agent's objects: when the window shows the line right, the ESP32 can too.
 
-        Returns a hashtable with the texts, the bar values (0 to 100, -1 when unknown),
-        the network speed for the graph, which buttons to show and the id of the download,
-        which the buttons send back with their command. A line that is not
+        Returns a hashtable for the detail screen of one PC (Pc), with the texts, the bar
+        values (0 to 100, -1 when unknown), which buttons to show and the id of the
+        download, which the buttons send back with their command. A line that is not
         valid JSON gives a view with "No data" and no buttons.
+
+        Computers has one row per PC for the overview: Name, StatusText, StatusColor,
+        NetMbps (also for the graph of that PC), NetText, DownloadText, DownloadPercent
+        and EtaText.
 
         Numbers use a decimal point, the same as on the ESP32.
 
@@ -37,8 +41,66 @@ function Get-VirtualDisplayView {
         else { $MB.ToString('0', $invariant) + ' MB' }
     }
 
+    function Get-StatusLook([string]$Status) {
+        switch ($Status) {
+            'idle' { 'No downloads', 'Gray' }
+            'waiting' { 'Waiting', 'DimGray' }
+            'downloading' { 'Downloading', 'SteelBlue' }
+            'paused' { 'Paused', 'DarkOrange' }
+            'done' { 'Done', 'SeaGreen' }
+            'failed' { 'Failed', 'Firebrick' }
+            'offline' { 'Offline', 'Gray' }
+            'lost' { 'Lost', 'Firebrick' }
+            default { $Status, 'Black' }
+        }
+    }
+
+    # The keys that a row of the overview and the detail screen have in common
+    function Get-CommonView([object]$Data) {
+        $look = Get-StatusLook -Status $Data.status
+        $common = @{
+            StatusText      = $look[0]
+            StatusColor     = $look[1]
+            NetMbps         = [math]::Max(0.0, [double]$Data.net)
+            # An old speed of a PC that doesn't answer would look like a real one
+            NetText         = if ($Data.status -in 'offline', 'lost') { '-' } else { ([double]$Data.net).ToString('0.0', $invariant) + ' Mbps' }
+            DownloadText    = ''
+            DownloadPercent = -1
+            EtaText         = ''
+        }
+
+        if ([double]$Data.dlDone -ge 0) {
+            $done = [double]$Data.dlDone
+            $total = [double]$Data.dlTotal
+            if ($total -gt 0) {
+                $common.DownloadText = '{0} of {1}' -f (Format-Size $done), (Format-Size $total)
+                $common.DownloadPercent = [int][math]::Min(100, [math]::Floor($done / $total * 100))
+            }
+            else {
+                $common.DownloadText = '{0} of unknown' -f (Format-Size $done)
+            }
+        }
+
+        if ([double]$Data.eta -ge 0) {
+            $time = [timespan]::FromSeconds([double]$Data.eta)
+            # Total hours, so a time over a day is not cut back to the hours of the last day
+            $common.EtaText = if ($time.TotalHours -ge 1) {
+                [math]::Floor($time.TotalHours).ToString($invariant) + $time.ToString('\:mm\:ss', $invariant) + ' left'
+            }
+            else {
+                $time.ToString('m\:ss', $invariant) + ' left'
+            }
+        }
+        elseif ($Data.status -in 'downloading', 'waiting') {
+            $common.EtaText = 'Time left unknown'
+        }
+        $common
+    }
+
     $view = @{
         Valid           = $false
+        Pc              = ''
+        Computers       = @()
         NetMbps         = 0.0
         NetText         = '-'
         PeakText        = '-'
@@ -46,6 +108,7 @@ function Get-VirtualDisplayView {
         Name            = ''
         Id              = ''
         StatusText      = 'No data'
+        StatusColor     = 'Gray'
         DownloadText    = ''
         DownloadPercent = -1
         InstallText     = ''
@@ -67,57 +130,28 @@ function Get-VirtualDisplayView {
         return $view
     }
 
+    $common = Get-CommonView -Data $data
+    foreach ($key in $common.Keys) { $view[$key] = $common[$key] }
+
     $view.Valid = $true
-    $view.NetMbps = [math]::Max(0.0, [double]$data.net)
-    $view.NetText = ([double]$data.net).ToString('0.0', $invariant) + ' Mbps'
+    $view.Pc = [string]$data.pc
+    $view.Computers = @(foreach ($computer in $data.pcs) {
+            $row = Get-CommonView -Data $computer
+            $row.Name = [string]$computer.name
+            $row
+        })
     $view.PeakText = 'Peak ' + ([double]$data.peak).ToString('0.0', $invariant) + ' Mbps'
     $view.DiskText = 'Disk ' + ([double]$data.disk).ToString('0.0', $invariant) + ' MB/s'
     $view.Name = [string]$data.name
     $view.Id = [string]$data.id
     $view.DryRun = [bool]$data.dryRun
 
-    $view.StatusText = switch ([string]$data.status) {
-        'idle' { 'No downloads' }
-        'waiting' { 'Waiting' }
-        'downloading' { 'Downloading' }
-        'paused' { 'Paused' }
-        'done' { 'Done' }
-        'failed' { 'Failed' }
-        default { [string]$data.status }
-    }
-
-    if ($data.status -ne 'idle' -and [double]$data.dlDone -ge 0) {
-        $done = [double]$data.dlDone
-        $total = [double]$data.dlTotal
-        if ($total -gt 0) {
-            $view.DownloadText = '{0} of {1}' -f (Format-Size $done), (Format-Size $total)
-            $view.DownloadPercent = [int][math]::Min(100, [math]::Floor($done / $total * 100))
-        }
-        else {
-            $view.DownloadText = '{0} of unknown' -f (Format-Size $done)
-        }
-    }
-
     if ([double]$data.install -ge 0) {
         $view.InstallPercent = [int][math]::Min(100, [double]$data.install)
         $view.InstallText = 'Install ' + $view.InstallPercent + ' %'
     }
-    elseif ($data.status -ne 'idle') {
+    elseif ($view.DownloadText) {
         $view.InstallText = 'Install unknown'
-    }
-
-    if ([double]$data.eta -ge 0) {
-        $time = [timespan]::FromSeconds([double]$data.eta)
-        # Total hours, so a time over a day is not cut back to the hours of the last day
-        $view.EtaText = if ($time.TotalHours -ge 1) {
-            [math]::Floor($time.TotalHours).ToString($invariant) + $time.ToString('\:mm\:ss', $invariant) + ' left'
-        }
-        else {
-            $time.ToString('m\:ss', $invariant) + ' left'
-        }
-    }
-    elseif ($data.status -in 'downloading', 'waiting') {
-        $view.EtaText = 'Time left unknown'
     }
 
     $actions = @($data.actions)

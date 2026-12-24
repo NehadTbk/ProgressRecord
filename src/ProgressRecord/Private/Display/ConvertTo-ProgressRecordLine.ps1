@@ -19,55 +19,87 @@ function ConvertTo-ProgressRecordLine {
             id       id of the focus download
             actions  the buttons to show: Pause, Resume and/or Cancel
             dryRun   true when actions are only logged
+            pc       name of the PC all the keys above are about
+            pcs      every PC, for the overview: name, group, status, net, dlDone, dlTotal
+                     and eta, always in the order of the config
 
-        Numbers have one decimal and always a decimal point, also on a Dutch Windows.
-        An unknown number is -1, like PercentComplete of the PowerShell ProgressRecord.
+        The status of another PC can also be offline or lost. Numbers have one decimal and
+        always a decimal point, also on a Dutch Windows. An unknown number is -1, like
+        PercentComplete of the PowerShell ProgressRecord.
 
-    .PARAMETER State
-        The state from New-AgentState.
+    .PARAMETER Computers
+        Every PC, the central one first. Each one is a hashtable with Name, Group and
+        State (New-AgentState). A PC without a state, because it never answered or its
+        state couldn't be built, is offline.
+
+    .PARAMETER Selected
+        The name of the PC to show the details of. Without it, or with an unknown name,
+        that is the first PC.
+
+    .PARAMETER DryRun
+        Dry run: the display shows that actions are only logged.
 
     .EXAMPLE
-        ConvertTo-ProgressRecordLine -State $state
+        ConvertTo-ProgressRecordLine -Computers $computers -Selected 'PR-VM01'
     #>
     [CmdletBinding()]
     [OutputType([string])]
     param(
         [Parameter(Mandatory)]
-        [System.Collections.IDictionary]$State
+        [ValidateNotNullOrEmpty()]
+        [object[]]$Computers,
+
+        [string]$Selected,
+
+        [switch]$DryRun
     )
 
-    $focus = $State.Focus
+    $rows = @(foreach ($computer in $Computers) {
+            $state = $computer.State
+            $focus = if ($state) { $state.Focus }
+            $row = [ordered]@{
+                name    = [string]$computer.Name
+                group   = [string]$computer.Group
+                status  = if ($state) { [string]$state.Status } else { 'offline' }
+                net     = [math]::Round([double]$state.NetMbps, 1)
+                dlDone  = -1
+                dlTotal = -1
+                eta     = -1
+            }
+            if ($focus) {
+                $row.dlDone = [math]::Round($focus.BytesDone / 1MB, 1)
+                if ($null -ne $focus.BytesTotal) { $row.dlTotal = [math]::Round($focus.BytesTotal / 1MB, 1) }
+            }
+            if ($state -and $null -ne $state.TimeLeft) {
+                $row.eta = [long][math]::Ceiling($state.TimeLeft.TotalSeconds)
+            }
+            $row
+        })
 
-    $dlDone = -1
-    $dlTotal = -1
-    $name = ''
-    $id = ''
-    if ($focus) {
-        $dlDone = [math]::Round($focus.BytesDone / 1MB, 1)
-        if ($null -ne $focus.BytesTotal) { $dlTotal = [math]::Round($focus.BytesTotal / 1MB, 1) }
-        if ($focus.Name) { $name = [string]$focus.Name }
-        $id = [string]$focus.Id
+    $index = 0
+    for ($i = 0; $i -lt $rows.Count; $i++) {
+        if ($rows[$i].name -eq $Selected) { $index = $i; break }
     }
-
-    $eta = -1
-    if ($null -ne $State.TimeLeft) {
-        $eta = [long][math]::Ceiling($State.TimeLeft.TotalSeconds)
-    }
+    $state = $Computers[$index].State
+    $focus = if ($state) { $state.Focus }
+    $shown = $rows[$index]
 
     $line = [ordered]@{
-        net     = [math]::Round([double]$State.NetMbps, 1)
-        peak    = [math]::Round([double]$State.PeakMbps, 1)
-        disk    = [math]::Round([double]$State.DiskMBps, 1)
-        dlDone  = $dlDone
-        dlTotal = $dlTotal
+        net     = $shown.net
+        peak    = [math]::Round([double]$state.PeakMbps, 1)
+        disk    = [math]::Round([double]$state.DiskMBps, 1)
+        dlDone  = $shown.dlDone
+        dlTotal = $shown.dlTotal
         install = -1
-        eta     = $eta
-        status  = [string]$State.Status
-        name    = $name
-        id      = $id
-        actions = [string[]]@($State.Actions)
-        dryRun  = [bool]$State.DryRun
+        eta     = $shown.eta
+        status  = $shown.status
+        name    = if ($focus) { [string]$focus.Name } else { '' }
+        id      = if ($focus) { [string]$focus.Id } else { '' }
+        actions = [string[]]@(if ($state) { $state.Actions })
+        dryRun  = [bool]$DryRun
+        pc      = $shown.name
+        pcs     = $rows
     }
 
-    $line | ConvertTo-Json -Compress
+    $line | ConvertTo-Json -Compress -Depth 3
 }
