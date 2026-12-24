@@ -36,47 +36,15 @@ function Update-Collector {
         [System.Collections.IDictionary]$Collector
     )
 
-    $bufferSize = 60
     $session = $Collector.Session
     $exclude = @($Collector.ExcludeAdapter)
 
     $netBytes = Invoke-Safely -Source 'Collector network' -Default 0 -ScriptBlock {
-        $adapters = Get-CimInstance -CimSession $session -ClassName Win32_PerfFormattedData_Tcpip_NetworkInterface
-        $total = 0.0
-        foreach ($adapter in $adapters) {
-            $skip = $false
-            foreach ($pattern in $exclude) {
-                if ($adapter.Name -like $pattern) { $skip = $true; break }
-            }
-            if (-not $skip) { $total += [double]$adapter.BytesReceivedPersec }
-        }
-        $total
+        Get-NetworkBytesPerSecond -CimSession $session -ExcludeAdapter $exclude
     }
-
     $diskBytes = Invoke-Safely -Source 'Collector disk' -Default 0 -ScriptBlock {
-        $disk = Get-CimInstance -CimSession $session -ClassName Win32_PerfFormattedData_PerfDisk_PhysicalDisk -Filter "Name='_Total'"
-        [double]($disk | Select-Object -First 1).DiskWriteBytesPersec
+        Get-DiskWriteBytesPerSecond -CimSession $session
     }
 
-    # The buffer keeps the exact speed, so a very slow download still gives a time left.
-    # Only the values that are shown are rounded.
-    $exactMbps = [double]$netBytes * 8 / 1e6
-    $netMbps = [math]::Round($exactMbps, 2)
-    $diskMBps = [math]::Round([double]$diskBytes / 1MB, 2)
-
-    $Collector.NetMbps = $netMbps
-    $Collector.DiskMBps = $diskMBps
-
-    $Collector.Buffer.Enqueue($exactMbps)
-    if ($Collector.Times) { $Collector.Times.Enqueue([datetime]::Now) }
-    while ($Collector.Buffer.Count -gt $bufferSize) {
-        [void]$Collector.Buffer.Dequeue()
-    }
-    while ($Collector.Times -and $Collector.Times.Count -gt $bufferSize) {
-        [void]$Collector.Times.Dequeue()
-    }
-
-    if ($netMbps -gt $Collector.Peak) {
-        $Collector.Peak = $netMbps
-    }
+    Add-CollectorSample -Collector $Collector -NetBytes $netBytes -DiskBytes $diskBytes
 }

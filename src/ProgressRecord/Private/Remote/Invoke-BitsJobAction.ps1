@@ -4,9 +4,11 @@ function Invoke-BitsJobAction {
         Pauses, resumes or cancels one BITS job on this PC.
 
     .DESCRIPTION
-        Finds the job by its JobId and runs the action on the PC itself. Only returns
-        $true, never the job object, so in M3 it runs inside Invoke-Command on the other
-        PCs (decision 42). Written for Windows PowerShell 5.1.
+        Finds the job by its JobId and runs the action on the PC itself. A job object that
+        comes back over remoting is a copy without a link to BITS, so it can't be paused
+        from the central PC. That is why this function takes an id, only returns $true, and
+        has to run inside Invoke-Command for the other PCs. Written for Windows
+        PowerShell 5.1.
 
         Throws when there is no job with that id. Dry run and error handling are done by
         the caller (Invoke-AdapterAction), so this function always really acts.

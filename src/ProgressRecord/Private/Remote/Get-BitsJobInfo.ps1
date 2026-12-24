@@ -5,8 +5,8 @@ function Get-BitsJobInfo {
 
     .DESCRIPTION
         Only returns plain values (text and numbers), never the BITS job objects. What
-        comes back over remoting is a copy of a job without a link to BITS (M0 test 3,
-        decision 42), so in M3 this same function runs on the other PCs inside
+        comes back over remoting is a copy of a job without a link to BITS, so the object
+        would be of no use. This same function runs on the other PCs inside
         Invoke-Command. That is also why it is written for Windows PowerShell 5.1.
 
         BITS uses the largest UInt64 (18446744073709551615) as the total while the size

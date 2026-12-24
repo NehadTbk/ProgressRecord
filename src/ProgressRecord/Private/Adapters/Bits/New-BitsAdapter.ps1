@@ -16,6 +16,11 @@ function New-BitsAdapter {
 
         Each adapter keeps its own memory of the last poll, used to work out the speed.
 
+    .PARAMETER Latest
+        For another PC: a hashtable with Jobs (what Get-BitsJobInfo returned there) and
+        Time (when they were read). The adapter then works with these jobs instead of
+        reading BITS on this PC, and only reads progress.
+
     .PARAMETER AllUsers
         Follow the jobs of every user. Defaults to $true when running as administrator.
 
@@ -29,10 +34,12 @@ function New-BitsAdapter {
     [CmdletBinding()]
     [OutputType([hashtable])]
     param(
-        [bool]$AllUsers = (Test-IsAdministrator)
+        [bool]$AllUsers = (Test-IsAdministrator),
+
+        [System.Collections.IDictionary]$Latest
     )
 
-    if (-not $AllUsers) {
+    if (-not $Latest -and -not $AllUsers) {
         Write-ProgressRecordLog -Source 'Adapter Bits' -Message "Not running as administrator, only following the BITS jobs of $([Environment]::UserName)"
     }
 
@@ -44,12 +51,12 @@ function New-BitsAdapter {
     # The script blocks keep their own copy of the variables above (GetNewClosure),
     # so every adapter has its own history. The functions are captured as script
     # blocks because a closure cannot see the module's private functions by name.
-    @{
+    $adapter = @{
         Name        = 'Bits'
         Supports    = @('Pause', 'Resume', 'Cancel')
         GetProgress = {
-            $now = Get-Date
-            $jobs = @(& $readJobs -AllUsers:$AllUsers)
+            $now = if ($Latest) { $Latest.Time } else { Get-Date }
+            $jobs = if ($Latest) { @($Latest.Jobs) } else { @(& $readJobs -AllUsers:$AllUsers) }
             foreach ($job in $jobs) {
                 & $convert -Job $job -History $history -Now $now
             }
@@ -62,4 +69,11 @@ function New-BitsAdapter {
         Resume      = { param($Id) & $act -Id $Id -Action Resume -AllUsers:$AllUsers }.GetNewClosure()
         Cancel      = { param($Id) & $act -Id $Id -Action Cancel -AllUsers:$AllUsers }.GetNewClosure()
     }
+
+    if ($Latest) {
+        # Only reads progress: the actions above would look for the job on this PC
+        $adapter.Supports = @()
+        foreach ($action in 'Pause', 'Resume', 'Cancel') { $adapter.Remove($action) }
+    }
+    $adapter
 }

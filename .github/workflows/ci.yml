@@ -38,6 +38,8 @@ jobs:
           $findings = foreach ($folder in 'src', 'tests', 'tools') {
               Invoke-ScriptAnalyzer -Path $folder -Recurse -Settings ./PSScriptAnalyzerSettings.psd1
           }
+          # The code that runs on the other PCs must also work in Windows PowerShell 5.1
+          $findings = @($findings) + @(Invoke-ScriptAnalyzer -Path src/ProgressRecord/Private/Remote -Recurse -Settings ./PSScriptAnalyzerSettings.Remote.psd1) | Where-Object { $_ }
           if ($findings) {
               $findings | Format-Table RuleName, Severity, ScriptName, Line, Message -AutoSize -Wrap
               throw "PSScriptAnalyzer found $(@($findings).Count) problem(s)"

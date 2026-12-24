@@ -8,6 +8,9 @@ BeforeAll {
     . "$srcFolder\Logging\Clear-ProgressRecordLog.ps1"
     . "$srcFolder\Logging\Invoke-Safely.ps1"
     . "$srcFolder\Collector\New-Collector.ps1"
+    . "$srcFolder\Collector\Get-NetworkBytesPerSecond.ps1"
+    . "$srcFolder\Collector\Get-DiskWriteBytesPerSecond.ps1"
+    . "$srcFolder\Collector\Add-CollectorSample.ps1"
     . "$srcFolder\Collector\Update-Collector.ps1"
     . "$srcFolder\Collector\Get-TimeLeft.ps1"
 
@@ -49,6 +52,21 @@ Describe 'New-Collector' {
         $collector.ExcludeAdapter | Should -Contain '*Loopback*'
         $collector.ExcludeAdapter | Should -Contain '*isatap*'
         $collector.ExcludeAdapter | Should -Contain '*Teredo*'
+    }
+}
+
+Describe 'Add-CollectorSample' {
+    It 'fills a collector without a session of its own' {
+        Mock New-CimSession { throw 'no session needed' }
+        $collector = New-Collector -NoSession
+        Add-CollectorSample -Collector $collector -NetBytes 12500000 -DiskBytes 50MB
+        $collector.Session | Should -BeNullOrEmpty
+        $collector.OwnsSession | Should -BeFalse
+        $collector.NetMbps | Should -Be 100
+        $collector.DiskMBps | Should -Be 50
+        $collector.Peak | Should -Be 100
+        $collector.Buffer.Count | Should -Be 1
+        $collector.Times.Count | Should -Be 1
     }
 }
 

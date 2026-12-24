@@ -1,0 +1,72 @@
+function Update-ComputerStatus {
+    <#
+    .SYNOPSIS
+        Works out whether another PC is online, offline or lost, and logs when that changes.
+
+    .DESCRIPTION
+        - online   the PC answered
+        - offline  no connection or no answer
+        - lost     the PC stopped answering while its last answer showed an unfinished
+                   download. It stays lost until the PC answers again, because only then
+                   it is known what happened to the download
+
+        A PC starts as offline, until its first answer.
+
+        A PC that is not online keeps its last known downloads in its state, but without
+        the old speeds, time left and buttons. Its Status in the state then says offline
+        or lost instead of the status of the download.
+
+    .PARAMETER Target
+        The PC, one of the Targets of New-ComputerPoller.
+
+    .PARAMETER Answered
+        Whether the PC answered.
+
+    .PARAMETER Reason
+        Why it counts as not answered, for the log.
+
+    .EXAMPLE
+        Update-ComputerStatus -Target $target -Answered $false -Reason 'no answer for 10 seconds'
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
+        Justification = 'Only updates values in memory, changes nothing on the system')]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [System.Collections.IDictionary]$Target,
+
+        [Parameter(Mandatory)]
+        [bool]$Answered,
+
+        [string]$Reason
+    )
+
+    $source = "Computer $($Target.Name)"
+    $before = $Target.Status
+
+    if ($Answered) {
+        $Target.Status = 'online'
+        # Whatever was wrong is over, so the same problem is logged again next time
+        $Target.Logged.Clear()
+        if ($before -ne 'online') {
+            Write-ProgressRecordLog -Source $source -Message 'Online'
+        }
+        return
+    }
+
+    if ($before -eq 'online') {
+        $unfinished = @($Target.Items | Where-Object { $_.Status -in 'Downloading', 'Waiting', 'Paused' })
+        $Target.Status = if ($unfinished) { 'lost' } else { 'offline' }
+        $message = if ($unfinished) { "Lost during a download: $Reason" } else { "Offline: $Reason" }
+        Write-ProgressRecordLog -Level Warning -Source $source -Message $message
+    }
+
+    if ($Target.State) {
+        $Target.State.Status = $Target.Status
+        $Target.State.NetMbps = 0.0
+        $Target.State.DiskMBps = 0.0
+        $Target.State.TimeLeft = $null
+        $Target.State.Actions = @()
+        foreach ($item in $Target.State.Items) { $item.Speed = 0 }
+    }
+}
