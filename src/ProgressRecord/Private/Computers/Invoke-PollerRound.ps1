@@ -110,7 +110,8 @@ function Invoke-PollerRound {
             }
             catch {
                 $what = if ($connecting) { 'Could not connect' } else { 'Could not read' }
-                if ($target.Logged.Add($what)) {
+                # Work that was stopped was already logged as no answer
+                if (-not $job.Stopping -and $target.Logged.Add($what)) {
                     Write-ProgressRecordLog -Level Error -Source $computerSource -Message "${what}: $($_.Exception.Message)"
                 }
                 $target.Broken = $true
@@ -141,10 +142,13 @@ function Invoke-PollerRound {
                 Write-ProgressRecordLog -Level Error -Source $computerSource -Message "Could not connect: no answer for $limit seconds"
             }
 
+            if (-not $target.Job.Stopping) {
+                $target.Job.Stopping = $true
+                [void]$target.Job.Shell.BeginStop($null, $null)
+            }
             # Only one at a time is left behind, so a PC never takes more than its two
             # runspaces. Until then this work is waited for
             if ($target.Abandoned) { continue }
-            [void]$target.Job.Shell.BeginStop($null, $null)
             if (-not $connecting) {
                 $target.Job.Sessions = @{ CimSession = $target.CimSession; PSSession = $target.PSSession }
                 $target.CimSession = $null

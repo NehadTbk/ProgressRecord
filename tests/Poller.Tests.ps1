@@ -288,7 +288,14 @@ Describe 'Poller' {
             Invoke-PollerRound -Poller $poller
             $a.Abandoned | Should -Be $first
             $a.Job | Should -Be $connect
-            $connect.Shell.Stopped | Should -Be 0
+            # It is asked to stop once, so it doesn't have to wait for the first one
+            $connect.Shell.Stopped | Should -Be 1
+
+            Complete-TestJob -Target $a -Failure 'The pipeline has been stopped.'
+            Invoke-PollerRound -Poller $poller
+            $a.Job | Should -Not -Be $connect
+            $a.Job.Command | Should -Be 'Open-ComputerSession'
+            Get-TestLog | Should -Not -Match 'pipeline has been stopped'
         }
 
         It 'closes a connection that came after it was given up' {
@@ -445,6 +452,20 @@ Describe 'Poller' {
             Get-TestLog | Should -Match 'Reading works again'
         }
 
+        It 'logs once why a PC that is not online yet can not be read' {
+            $target.Status = 'offline'
+            Update-PollerTarget -Target $target -Sample (Get-FailedSample)
+            Update-PollerTarget -Target $target -Sample (Get-FailedSample)
+            [regex]::Matches((Get-TestLog), '\[Error\] \[Computer PC-A\] Could not read network speed: x; disk speed: x; BITS: x') | Should -HaveCount 1
+            $target.Status | Should -Be 'offline'
+        }
+
+        It 'does not log the same reason again for a PC that was online' {
+            Update-PollerTarget -Target $target -Sample (Get-FailedSample)
+            Update-PollerTarget -Target $target -Sample (Get-FailedSample)
+            [regex]::Matches((Get-TestLog), 'network speed: x') | Should -HaveCount 1
+        }
+
         It 'drops the downloads when the PC has none any more' {
             Update-PollerTarget -Target $target -Sample (Get-TestSample)
             $target.State.Items | Should -HaveCount 0
@@ -485,6 +506,13 @@ Describe 'Poller' {
         It 'closes the connections of a PC with nothing running' {
             Stop-ComputerPoller -Poller @{ Pool = $pool; Targets = @(Get-TestTarget) }
             $script:closed | Should -Be @('cim A+pss A')
+            $script:calls | Should -Be @('Dispose')
+            Should -Invoke Receive-PollerJob -Times 1 -Exactly -ParameterFilter { $Job.Command -eq 'Close-ComputerSession' }
+        }
+
+        It 'still closes the pool when closing a connection fails' {
+            Mock Receive-PollerJob { throw 'close failed' }
+            { Stop-ComputerPoller -Poller @{ Pool = $pool; Targets = @(Get-TestTarget) } } | Should -Not -Throw
             $script:calls | Should -Be @('Dispose')
         }
 
@@ -616,6 +644,37 @@ Describe 'The real pool' {
             $answer.PSSession | Should -Be 'pss'
         }
         finally { $script:standInPool.Dispose() }
+    }
+
+    It 'closes both connections when connecting is stopped just before they are returned' {
+        # Two streams as stand-ins, they show whether they were closed
+        $cim = [System.IO.MemoryStream]::new()
+        $pss = [System.IO.MemoryStream]::new()
+        $reached = [System.Threading.ManualResetEventSlim]::new()
+        $initial = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault2()
+        foreach ($entry in @{ cim = $cim; pss = $pss; reached = $reached }.GetEnumerator()) {
+            $initial.Variables.Add([System.Management.Automation.Runspaces.SessionStateVariableEntry]::new("test_$($entry.Key)", $entry.Value, ''))
+        }
+        $code = [string]${function:Open-ComputerSession} -replace 'New-CimSession @connection', '$test_cim' -replace
+            'New-PSSession @connection', '$test_pss; $test_reached.Set(); Start-Sleep -Seconds 20'
+        $functions = @{
+            'Open-ComputerSession'  = $code
+            'Close-ComputerSession' = 'param($CimSession, $PSSession) $CimSession.Dispose(); $PSSession.Dispose()'
+        }
+        foreach ($name in $functions.Keys) {
+            $initial.Commands.Add([System.Management.Automation.Runspaces.SessionStateFunctionEntry]::new($name, $functions[$name]))
+        }
+        $standIn = [runspacefactory]::CreateRunspacePool(1, 1, $initial, $Host)
+        $standIn.Open()
+        try {
+            $job = Start-PollerJob -Pool $standIn -Command 'Open-ComputerSession' -Parameters @{ ComputerName = $pc }
+            $reached.Wait(10000) | Should -BeTrue
+            $job.Shell.Stop()
+            { Receive-PollerJob -Job $job } | Should -Throw
+            $cim.CanRead | Should -BeFalse
+            $pss.CanRead | Should -BeFalse
+        }
+        finally { $standIn.Dispose() }
     }
 
     It 'opens runspaces without checking the drives' {

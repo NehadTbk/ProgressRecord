@@ -14,7 +14,7 @@ function Open-ComputerSession {
         - Message     what is wrong and how to fix it, for the log
 
         Either both connections are open or none: when the second one fails, or when this
-        work is stopped halfway, the first one is closed again.
+        work is stopped before it is done, whatever was opened is closed again.
 
     .PARAMETER ComputerName
         The PC to connect to.
@@ -40,10 +40,12 @@ function Open-ComputerSession {
 
     $cimSession = $null
     $psSession = $null
+    $returned = $false
     try {
         $cimSession = New-CimSession @connection
         $psSession = New-PSSession @connection
         @{ CimSession = $cimSession; PSSession = $psSession; Problem = $null; Message = '' }
+        $returned = $true
     }
     catch {
         # The error texts are in the language of Windows, the codes are always the same.
@@ -60,7 +62,7 @@ function Open-ComputerSession {
                 'NotReachable'
                 "$ComputerName doesn't answer. Is the PC on? If it is, turn on remoting there once: run Enable-PSRemoting in PowerShell as administrator"
             }
-            { $_ -in '0x80070005', '0x00000005', '0x8007052e', '0x0000052e' } {
+            { $_ -in '0x80070005', '0x00000005', '0x8007052e', '0x0000052e', '0x8009030c' } {
                 'LoginRefused'
                 "$ComputerName refused the login. Save the right one with Save-ProgressRecordCredential -ComputerName $ComputerName. The user must be an administrator on that PC"
             }
@@ -73,7 +75,10 @@ function Open-ComputerSession {
         @{ CimSession = $null; PSSession = $null; Problem = $problem; Message = $message }
     }
     finally {
-        # A stop of this work skips the catch, but never the finally
-        if ($cimSession -and -not $psSession) { $cimSession.Dispose() }
+        # A stop of this work skips the catch, but never the finally. The poller doesn't get
+        # the connections then, so nobody else can close them
+        if (-not $returned -and $cimSession) {
+            Close-ComputerSession -CimSession $cimSession -PSSession $psSession
+        }
     }
 }

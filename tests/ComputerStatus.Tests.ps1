@@ -115,6 +115,7 @@ Describe 'Open-ComputerSession' {
         @{ Code = '0x80338126'; Problem = 'NotReachable'; Text = '*run Enable-PSRemoting*' }
         @{ Code = '0x80338012'; Problem = 'NotReachable'; Text = '*run Enable-PSRemoting*' }
         @{ Code = '0x80070005'; Problem = 'LoginRefused'; Text = '*Save-ProgressRecordCredential -ComputerName PC-A*' }
+        @{ Code = '0x8009030c'; Problem = 'LoginRefused'; Text = '*Save-ProgressRecordCredential -ComputerName PC-A*' }
         @{ Code = '0x80331234'; Problem = 'Other'; Text = 'Windows text' }
     ) {
         $script:testError = Get-TestError -Id "HRESULT $Code,Microsoft.Management.Infrastructure.CimCmdlets.NewCimSessionCommand"

@@ -42,6 +42,10 @@ function Update-PollerTarget {
 
     $Target.Broken = $Sample.Broken
     if (-not $Sample.Answered) {
+        # Once. A PC that was online gets the reason with its new status, see below
+        if ($Target.Logged.Add('NoRead') -and $Target.Status -ne 'online') {
+            Write-ProgressRecordLog -Level Error -Source "Computer $($Target.Name)" -Message "Could not read $($Sample.Errors -join '; ')"
+        }
         Update-ComputerStatus -Target $Target -Answered $false -Reason ($Sample.Errors -join '; ')
         return
     }

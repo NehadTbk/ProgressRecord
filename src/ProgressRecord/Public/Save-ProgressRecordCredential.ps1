@@ -57,6 +57,15 @@ function Save-ProgressRecordCredential {
     if (-not (Test-Path -LiteralPath $folder -PathType Container)) {
         $null = New-Item -Path $folder -ItemType Directory -Force -Confirm:$false -ErrorAction Stop
     }
-    $toSave | Export-Clixml -LiteralPath $path -Force -Confirm:$false -ErrorAction Stop
+    # First to a file next to it: when writing fails halfway, the older credential still works
+    $newPath = "$path.new"
+    try {
+        $toSave | Export-Clixml -LiteralPath $newPath -Force -Confirm:$false -ErrorAction Stop
+        # Not Move-Item: that one first deletes the older file, so it could still be lost
+        [System.IO.File]::Move($newPath, $path, $true)
+    }
+    finally {
+        Remove-Item -LiteralPath $newPath -Force -Confirm:$false -ErrorAction SilentlyContinue
+    }
     Write-ProgressRecordLog -Source 'Credentials' -Message "Credential saved for $ComputerName"
 }

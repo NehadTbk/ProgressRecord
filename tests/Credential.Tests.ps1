@@ -76,6 +76,17 @@ Describe 'Saved credentials' {
         (Get-ProgressRecordCredential -ComputerName $pc).GetNetworkCredential().Password | Should -Be 'second-value'
     }
 
+    It 'keeps the older file when saving fails halfway, and leaves nothing else behind' {
+        Save-ProgressRecordCredential -ComputerName $pc -Credential (Get-TestCredential)
+        Mock Export-Clixml {
+            Set-Content -LiteralPath $LiteralPath -Value '<Objs half a file'
+            throw 'disk full'
+        }
+        { Save-ProgressRecordCredential -ComputerName $pc -Credential (Get-TestCredential -Text 'second-value') } | Should -Throw '*disk full*'
+        (Get-ProgressRecordCredential -ComputerName $pc).GetNetworkCredential().Password | Should -Be 'made-up-test-value'
+        Get-ChildItem -Path (Split-Path $script:path -Parent) | Should -HaveCount 1
+    }
+
     It 'writes nothing and asks nothing with -WhatIf' {
         Save-ProgressRecordCredential -ComputerName $pc -WhatIf
         Should -Invoke Get-Credential -Times 0 -Exactly

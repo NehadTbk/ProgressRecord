@@ -95,7 +95,14 @@ function Stop-ComputerPoller {
             }
         })
     Wait-PollerJob -Jobs $closing -Milliseconds $WaitMilliseconds
-    if (@($closing.Handle.IsCompleted) -contains $false) { $busy = $true }
+    foreach ($job in $closing) {
+        if (-not $job.Handle.IsCompleted) {
+            $busy = $true
+            continue
+        }
+        try { $null = Receive-PollerJob -Job $job }
+        catch { Write-Verbose "Closing a connection failed: $($_.Exception.Message)" }
+    }
 
     if ($busy) { [void]$Poller.Pool.BeginClose($null, $null) }
     else { $Poller.Pool.Dispose() }
