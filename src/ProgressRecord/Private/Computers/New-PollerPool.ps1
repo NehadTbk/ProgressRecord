@@ -43,6 +43,8 @@ function New-PollerPool {
         'Get-NetworkBytesPerSecond'   = ${function:Get-NetworkBytesPerSecond}
         'Get-DiskWriteBytesPerSecond' = ${function:Get-DiskWriteBytesPerSecond}
         'Get-BitsJobInfo'             = ${function:Get-BitsJobInfo}
+        'Invoke-ComputerAction'       = ${function:Invoke-ComputerAction}
+        'Invoke-BitsJobAction'        = ${function:Invoke-BitsJobAction}
     }
     foreach ($name in $functions.Keys) {
         $initial.Commands.Add([System.Management.Automation.Runspaces.SessionStateFunctionEntry]::new($name, [string]$functions[$name]))

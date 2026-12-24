@@ -11,6 +11,9 @@ function Invoke-AdapterAction {
         - With -WhatIf (dry run) it only logs what it would do and touches nothing.
         - An action that fails is caught and logged as an error, so it never stops the agent.
         - It only returns $true when the action ran without an error, otherwise $false.
+        - An adapter of another PC (with an ActionQueue) only puts the action in its queue.
+          The log then says "sent", and Invoke-PollerRound logs how it ended. The same
+          action on the same download is ignored while the first one is not finished.
 
     .PARAMETER Adapter
         The adapter of the download, checked beforehand with Test-AdapterContract.
@@ -45,10 +48,17 @@ function Invoke-AdapterAction {
     )
 
     $source = "Adapter $($Adapter.Name)"
+    if ($Adapter.Computer) { $source += " on $($Adapter.Computer)" }
     $data = [ordered]@{ Id = $Id; Name = $Name }
 
     if ($Action -notin @($Adapter.Supports) -or $Adapter[$Action] -isnot [scriptblock]) {
         Write-ProgressRecordLog -Level Warning -Source $source -Message "$Action refused, the adapter does not support it" -Data $data
+        return $false
+    }
+
+    $queued = $null -ne $Adapter.ActionQueue
+    if ($queued -and @($Adapter.ActionQueue | Where-Object { $_.Action -eq $Action -and $_.Id -eq $Id })) {
+        Write-ProgressRecordLog -Source $source -Message "$Action ignored, it was already sent" -Data $data
         return $false
     }
 
@@ -64,7 +74,8 @@ function Invoke-AdapterAction {
         # A program that ends with an error code also counts as failed
         $PSNativeCommandUseErrorActionPreference = $true
         $null = & $Adapter[$Action] $Id
-        Write-ProgressRecordLog -Source $source -Message "$Action done" -Data $data
+        $result = if ($queued) { 'sent' } else { 'done' }
+        Write-ProgressRecordLog -Source $source -Message "$Action $result" -Data $data
         $true
     }
     catch {

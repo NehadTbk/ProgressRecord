@@ -19,8 +19,16 @@ function Invoke-PollerRound {
            because Windows can need 8 seconds to load its speed counters. Connecting gets
            60 seconds, because it can take 40 seconds before Windows says why it failed.
         4. Nothing running? A PC without a good connection is connected again, at most
-           every 30 seconds. Otherwise the next read starts when it is time
-           (IntervalSeconds).
+           every 30 seconds. Otherwise a button press that waits goes first
+           (Invoke-ComputerAction), and right after it the PC is read, so the display
+           shows the result. Without one, the next read starts when it is time
+           (IntervalSeconds). They never run together, because a PSSession does one
+           thing at a time.
+
+        A button press must be sent within 10 seconds, otherwise it is dropped: a cancel
+        that comes much later is not what the user expects. It then gets 10 seconds to
+        answer and is never tried again. When the PC goes offline or lost, the ones that
+        still wait are dropped too (Update-ComputerStatus).
 
         After a refused login the next try is 15 minutes later, or as soon as the
         credential is saved again. Windows can lock an account after 10 wrong passwords in
@@ -82,7 +90,31 @@ function Invoke-PollerRound {
             }
         }
 
-        if ($target.Job -and $target.Job.Handle.IsCompleted) {
+        if ($target.Job.Action -and $target.Job.Handle.IsCompleted) {
+            $job = $target.Job
+            $target.Job = $null
+            $answer = try { Receive-PollerJob -Job $job } catch { @{ Done = $false; Error = $_.Exception.Message; Broken = $true } }
+            if ($answer.Broken) { $target.Broken = $true }
+            $target.NextRead = [datetime]::MinValue
+            # Not in the queue any more? Then it was too late, and that was logged already
+            if ($target.ActionQueue.Count -gt 0 -and $target.ActionQueue.Peek() -eq $job.Action) {
+                $action = $target.ActionQueue.Dequeue()
+                $data = [ordered]@{ Id = $action.Id }
+                if ($answer.Done) {
+                    # The old state still offers the same button until the next read
+                    if ($target.State) { $target.State.Actions = @() }
+                    Write-ProgressRecordLog -Source $action.Source -Message "$($action.Action) done" -Data $data
+                }
+                elseif ($answer.Broken) {
+                    # It can have worked just before the connection broke
+                    Write-ProgressRecordLog -Level Warning -Source $action.Source -Message "$($action.Action) got no answer, the next read shows whether it worked" -Data $data
+                }
+                else {
+                    Write-ProgressRecordLog -Level Error -Source $action.Source -Message "$($action.Action) failed: $($answer.Error)" -Data $data
+                }
+            }
+        }
+        elseif ($target.Job -and $target.Job.Handle.IsCompleted) {
             $job = $target.Job
             $target.Job = $null
             $connecting = $job.Command -eq 'Open-ComputerSession'
@@ -123,13 +155,16 @@ function Invoke-PollerRound {
         if ($target.Job) {
             $connecting = $target.Job.Command -eq 'Open-ComputerSession'
             $seconds = ($now - $target.JobStarted).TotalSeconds
+            $firstRead = $target.FirstRead -and -not $target.Job.Action
             $limit = if ($connecting) { $connectSeconds }
-            elseif ($target.FirstRead) { $firstReadSeconds }
+            elseif ($firstRead) { $firstReadSeconds }
             else { $offlineSeconds }
 
             if ($target.Status -eq 'online' -and -not $target.LateLogged -and $seconds -gt $LateSeconds) {
                 $target.LateLogged = $true
-                $doing = if ($connecting) { 'connecting' } else { 'reading' }
+                $doing = if ($connecting) { 'connecting' }
+                elseif ($target.Job.Action) { "sending $($target.Job.Action.Action)" }
+                else { 'reading' }
                 Write-ProgressRecordLog -Level Warning -Source $computerSource -Message "No answer after $LateSeconds seconds while $doing, still waiting"
             }
             # Also while it is connected again because one of its connections was gone
@@ -138,7 +173,7 @@ function Invoke-PollerRound {
             }
             if ($seconds -le $limit) { continue }
 
-            if (($connecting -or $target.FirstRead) -and $target.Logged.Add('NoAnswer')) {
+            if (($connecting -or $firstRead) -and $target.Logged.Add('NoAnswer')) {
                 Write-ProgressRecordLog -Level Error -Source $computerSource -Message "Could not connect: no answer for $limit seconds"
             }
 
@@ -156,6 +191,12 @@ function Invoke-PollerRound {
             }
             $target.Abandoned = $target.Job
             $target.Job = $null
+        }
+
+        while ($target.ActionQueue.Count -gt 0 -and -not $target.ActionQueue.Peek().Started -and
+            ($now - $target.ActionQueue.Peek().Time).TotalSeconds -gt $offlineSeconds) {
+            $action = $target.ActionQueue.Dequeue()
+            Write-ProgressRecordLog -Level Warning -Source $action.Source -Message "$($action.Action) dropped, it could not be sent within $offlineSeconds seconds" -Data ([ordered]@{ Id = $action.Id })
         }
 
         if ($target.LoginRefused) {
@@ -179,6 +220,18 @@ function Invoke-PollerRound {
                 }
                 Update-ComputerStatus -Target $target -Answered $false -Reason 'could not connect again'
             }
+        }
+        elseif ($connected -and -not $target.Broken -and $target.ActionQueue.Count -gt 0) {
+            $action = $target.ActionQueue.Peek()
+            $action.Started = $true
+            $target.Job = Start-PollerJob -Pool $Poller.Pool -Command 'Invoke-ComputerAction' -Parameters @{
+                PSSession = $target.PSSession
+                Id        = $action.Id
+                Action    = $action.Action
+            }
+            $target.Job.Action = $action
+            $target.JobStarted = $now
+            $target.LateLogged = $false
         }
         elseif ($connected -and $now -ge $target.NextRead) {
             $target.Job = Start-PollerJob -Pool $Poller.Pool -Command 'Read-ComputerSample' -Parameters @{

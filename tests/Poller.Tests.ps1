@@ -170,7 +170,7 @@ Describe 'Poller' {
             $b.State.DiskMBps | Should -Be 1
             $b.State.Focus.BytesDone | Should -Be 400
             $b.State.Status | Should -Be 'downloading'
-            $b.State.Actions | Should -HaveCount 0
+            $b.State.Actions | Should -Be @('Pause', 'Cancel')
             $b.State.DryRun | Should -BeTrue
         }
 
@@ -618,7 +618,7 @@ Describe 'The real pool' {
     }
     AfterAll { $pool.Dispose() }
 
-    It 'knows <_>' -ForEach 'Open-ComputerSession', 'Close-ComputerSession', 'Read-ComputerSample', 'Get-NetworkBytesPerSecond', 'Get-DiskWriteBytesPerSecond', 'Get-BitsJobInfo', 'Get-CimInstance' {
+    It 'knows <_>' -ForEach 'Open-ComputerSession', 'Close-ComputerSession', 'Read-ComputerSample', 'Get-NetworkBytesPerSecond', 'Get-DiskWriteBytesPerSecond', 'Get-BitsJobInfo', 'Invoke-ComputerAction', 'Invoke-BitsJobAction', 'Get-CimInstance' {
         $job = Start-PollerJob -Pool $pool -Command 'Get-Command' -Parameters @{ Name = $_; ErrorAction = 'Stop' }
         Wait-TestJob -Job $job
         (Receive-PollerJob -Job $job).Name | Should -Be $_
