@@ -31,6 +31,29 @@ ProgressRecord is a PowerShell automation tool for Windows that tracks downloads
 | `docs` | Documentation |
 | `.github/workflows` | The CI workflow |
 
+## Prepare another PC
+
+The other PC needs no PowerShell 7 and no copy of ProgressRecord. Do these steps once per PC:
+
+1. On the other PC, turn on PowerShell Remoting in Windows PowerShell as administrator:
+
+   ```powershell
+   Get-NetConnectionProfile | Set-NetConnectionProfile -NetworkCategory Private
+   Enable-PSRemoting
+   ```
+
+   The first command sets the network to Private, because Enable-PSRemoting doesn't work on a Public network. Only do this on a network you trust, and skip it in a domain.
+2. Choose an account with a password that is an administrator on that PC. The agent uses it to connect.
+3. On the central PC, add the PC to `Computers` in `config\settings.json`, with its computer name and one of the groups in the config:
+
+   ```json
+   { "Name": "PR-VM01", "Group": "Classroom" }
+   ```
+
+   No `settings.json` yet? Copy `config\settings.example.json` to that name first.
+4. On the central PC, save the credential of that account and add the PC to TrustedHosts, as explained in the next section.
+5. Restart the agent. The PC shows up in the overview, and the log says when it is online. If it can't connect, the log says why.
+
 ## Credentials for the other PCs
 
 The agent connects to the other PCs with a username and password that you save once per PC. Run this on the central PC, as the same user that runs the agent:
