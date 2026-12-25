@@ -43,9 +43,6 @@ function Invoke-PollerRound {
     .PARAMETER LateSeconds
         After how many seconds an answer counts as late.
 
-    .PARAMETER DryRun
-        Whether the agent runs in dry run mode, for the state.
-
     .EXAMPLE
         Invoke-PollerRound -Poller $poller
     #>
@@ -55,9 +52,7 @@ function Invoke-PollerRound {
         [System.Collections.IDictionary]$Poller,
 
         [ValidateRange(1, 60)]
-        [int]$LateSeconds = 3,
-
-        [switch]$DryRun
+        [int]$LateSeconds = 3
     )
 
     $offlineSeconds = 10
@@ -121,7 +116,7 @@ function Invoke-PollerRound {
             try {
                 $answer = Receive-PollerJob -Job $job
                 if (-not $connecting) {
-                    Update-PollerTarget -Target $target -Sample $answer -DryRun:$DryRun
+                    Update-PollerTarget -Target $target -Sample $answer
                 }
                 elseif ($answer.Problem) {
                     if ($target.Logged.Add($answer.Problem)) {

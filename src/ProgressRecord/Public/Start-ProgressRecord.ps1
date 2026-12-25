@@ -108,7 +108,7 @@ function Start-ProgressRecord {
             $stopwatch.Restart()
             $round++
             if ($poller) {
-                $null = Invoke-Safely -Source 'Poller' -ScriptBlock { Invoke-PollerRound -Poller $poller -DryRun:$dryRun }
+                $null = Invoke-Safely -Source 'Poller' -ScriptBlock { Invoke-PollerRound -Poller $poller }
             }
             # A failed round is logged and skipped, it never stops the agent
             $null = Invoke-Safely -Source 'Agent' -ScriptBlock {

@@ -13,10 +13,9 @@ function New-AgentState {
         - Focus      the download the display shows and the buttons act on
         - Status     idle, waiting, downloading, paused, done or failed (from Focus).
                      Another PC can also be offline or lost (Update-ComputerStatus)
-        - TimeLeft   time left of Focus, or $null
+        - TimeLeft   time left of Focus, from the speed of that download itself, or $null
         - Actions    the buttons that make sense now: what the focus adapter supports
                      and what fits the status (no Pause on a paused download)
-        - DryRun     true when actions are only logged
 
         The focus download is the unfinished one with the most bytes left. A download
         with an unknown size comes after the ones with a known size. When nothing is
@@ -24,7 +23,7 @@ function New-AgentState {
         visible.
 
     .PARAMETER Collector
-        The collector, updated for this round.
+        The collector, updated for this round. Its Downloads get the bytes of this round.
 
     .PARAMETER Items
         The progress items of every adapter.
@@ -32,8 +31,9 @@ function New-AgentState {
     .PARAMETER Adapters
         The adapters, used to look up what the focus download supports.
 
-    .PARAMETER DryRun
-        Whether the agent runs in dry run mode.
+    .PARAMETER Time
+        When the downloads were read. For another PC that is the time of its last answer,
+        so the same answer doesn't count twice in the speed of a download.
 
     .EXAMPLE
         $state = New-AgentState -Collector $collector -Items $items -Adapters $adapters
@@ -52,10 +52,12 @@ function New-AgentState {
         [AllowEmptyCollection()]
         [object[]]$Adapters = @(),
 
-        [switch]$DryRun
+        [datetime]$Time = (Get-Date)
     )
 
     $items = @($Items | Where-Object { $null -ne $_ })
+    # Every download, not only the focus: another one that becomes the focus then has its time left right away
+    Add-DownloadSample -Downloads $Collector.Downloads -Items $items -Time $Time
 
     $unfinished = @($items | Where-Object { $_.Status -in 'Downloading', 'Waiting', 'Paused' })
     $focus = if ($unfinished) {
@@ -76,7 +78,8 @@ function New-AgentState {
             $timeLeft = $focus.TimeLeft
         }
         elseif ($null -ne $focus.BytesTotal) {
-            $timeLeft = Get-TimeLeft -Collector $Collector -BytesLeft ([math]::Max([long]0, $focus.BytesTotal - $focus.BytesDone))
+            $samples = $Collector.Downloads["$($focus.Source)|$($focus.Id)"]
+            $timeLeft = Get-TimeLeft -Samples @($samples) -BytesLeft ([math]::Max([long]0, $focus.BytesTotal - $focus.BytesDone))
         }
     }
 
@@ -105,6 +108,5 @@ function New-AgentState {
         Status   = $status
         TimeLeft = $timeLeft
         Actions  = $actions
-        DryRun   = [bool]$DryRun
     }
 }

@@ -21,9 +21,6 @@ function Update-PollerTarget {
     .PARAMETER Sample
         What Read-ComputerSample returned.
 
-    .PARAMETER DryRun
-        Whether the agent runs in dry run mode, for the state.
-
     .EXAMPLE
         Update-PollerTarget -Target $target -Sample $sample
     #>
@@ -35,9 +32,7 @@ function Update-PollerTarget {
         [System.Collections.IDictionary]$Target,
 
         [Parameter(Mandatory)]
-        [System.Collections.IDictionary]$Sample,
-
-        [switch]$DryRun
+        [System.Collections.IDictionary]$Sample
     )
 
     $Target.Broken = $Sample.Broken
@@ -80,5 +75,6 @@ function Update-PollerTarget {
             })
     }
 
-    $Target.State = New-AgentState -Collector $Target.Collector -Items $Target.Items -Adapters $Target.Adapters -DryRun:$DryRun
+    $readAt = if ($Target.Latest.Time) { $Target.Latest.Time } else { Get-Date }
+    $Target.State = New-AgentState -Collector $Target.Collector -Items $Target.Items -Adapters $Target.Adapters -Time $readAt
 }

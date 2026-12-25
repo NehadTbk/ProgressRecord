@@ -14,6 +14,7 @@ BeforeAll {
             OwnsSession    = $false
             ExcludeAdapter = @()
             Buffer         = [System.Collections.Generic.Queue[double]]::new()
+            Downloads      = @{}
             Peak           = 0.0
             NetMbps        = 0.0
             DiskMBps       = 0.0
@@ -126,16 +127,63 @@ Describe 'New-AgentState' {
         $state.Actions | Should -Be @('Cancel')
     }
 
-    It 'works out the time left from the collector' {
-        foreach ($i in 1..5) { $collector.Buffer.Enqueue(8) }  # 8 Mbps is 1 000 000 bytes per second
-        $state = New-AgentState -Collector $collector -Items @(Get-TestItem -Done 0 -Total 3000000) -Adapters @($adapter)
-        $state.TimeLeft | Should -Be ([timespan]::FromSeconds(3))
-    }
+    Context 'time left' {
+        BeforeAll {
+            # One state per second. Each round is a list of items
+            function Get-LastState {
+                param([object[]]$Rounds)
+                $start = [datetime]'2026-12-25T12:00:00'
+                for ($i = 0; $i -lt $Rounds.Count; $i++) {
+                    $state = New-AgentState -Collector $collector -Items @($Rounds[$i]) -Adapters @($adapter) -Time $start.AddSeconds($i)
+                }
+                $state
+            }
+        }
 
-    It 'also works out the time left of a download of 100 GB' {
-        foreach ($i in 1..5) { $collector.Buffer.Enqueue(800) }  # 100 000 000 bytes per second
-        $state = New-AgentState -Collector $collector -Items @(Get-TestItem -Done 0 -Total 100000000000) -Adapters @($adapter)
-        $state.TimeLeft | Should -Be ([timespan]::FromSeconds(1000))
+        It 'uses the speed of the download itself, not that of the PC' {
+            $collector.Buffer.Enqueue(800)
+            $collector.NetMbps = 800
+            $state = Get-LastState -Rounds @(
+                (Get-TestItem -Done 0 -Total 4000000), (Get-TestItem -Done 1000000 -Total 4000000)
+            )
+            $state.TimeLeft | Should -Be ([timespan]::FromSeconds(3))
+        }
+
+        It 'does not change when something else on the PC downloads too' {
+            $rounds = foreach ($i in 0..5) {
+                , @((Get-TestItem -Id 'big' -Done ($i * 100) -Total 5000), (Get-TestItem -Id 'other' -Done ($i * 900) -Total 5000))
+            }
+            $state = Get-LastState -Rounds $rounds
+            $state.Focus.Id | Should -Be 'big'
+            $state.TimeLeft | Should -Be ([timespan]::FromSeconds(45))
+        }
+
+        It 'also works for a download of 100 GB' {
+            $state = Get-LastState -Rounds @(
+                (Get-TestItem -Done 0 -Total 100000000000), (Get-TestItem -Done 100000000 -Total 100000000000)
+            )
+            $state.TimeLeft | Should -Be ([timespan]::FromSeconds(999))
+        }
+
+        It 'is unknown in the first round and after a pause, until there are two reads again' {
+            $rounds = @(
+                (Get-TestItem -Done 100), (Get-TestItem -Done 200)
+                (Get-TestItem -Done 200 -Status Paused), (Get-TestItem -Done 200)
+            )
+            (Get-LastState -Rounds $rounds[0..0]).TimeLeft | Should -BeNullOrEmpty
+            $collector.Downloads.Clear()
+            (Get-LastState -Rounds $rounds[0..1]).TimeLeft | Should -Be ([timespan]::FromSeconds(8))
+            $collector.Downloads.Clear()
+            (Get-LastState -Rounds $rounds[0..2]).TimeLeft | Should -BeNullOrEmpty
+            $collector.Downloads.Clear()
+            (Get-LastState -Rounds $rounds).TimeLeft | Should -BeNullOrEmpty
+        }
+
+        It 'uses the time left of the source when it gives one' {
+            $item = Get-TestItem
+            $item.TimeLeft = [timespan]::FromSeconds(77)
+            (Get-LastState -Rounds @($item, $item)).TimeLeft | Should -Be ([timespan]::FromSeconds(77))
+        }
     }
 }
 

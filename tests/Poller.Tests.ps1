@@ -164,14 +164,13 @@ Describe 'Poller' {
             foreach ($t in $a, $b) { Complete-TestJob -Target $t -Answer $connected }
             Invoke-PollerRound -Poller $poller
             Complete-TestJob -Target $b -Answer (Get-TestSample -Jobs @(Get-TestJobInfo -Bytes 400))
-            Invoke-PollerRound -Poller $poller -DryRun
+            Invoke-PollerRound -Poller $poller
             $a.State | Should -BeNullOrEmpty
             $b.State.NetMbps | Should -Be 100
             $b.State.DiskMBps | Should -Be 1
             $b.State.Focus.BytesDone | Should -Be 400
             $b.State.Status | Should -Be 'downloading'
             $b.State.Actions | Should -Be @('Pause', 'Cancel')
-            $b.State.DryRun | Should -BeTrue
         }
 
         It 'waits for the interval before it reads again' {
@@ -444,6 +443,22 @@ Describe 'Poller' {
             $target.Broken | Should -BeTrue
             $target.State.Items | Should -HaveCount 1
             $target.Collector.Buffer | Should -HaveCount 1
+        }
+
+        It 'works out the time left from the answers of the PC, and never counts one answer twice' {
+            # Another id than the download from the BeforeEach
+            $start = Get-Date
+            foreach ($i in 0..2) {
+                $sample = Get-TestSample -Jobs @(Get-TestJobInfo -Id 'job2' -Bytes (100 + $i * 100))
+                $sample.Time = $start.AddSeconds($i * 3)
+                Update-PollerTarget -Target $target -Sample $sample
+            }
+            # 200 bytes in 6 seconds, and 700 of the 1000 bytes left
+            $target.State.TimeLeft | Should -Be ([timespan]::FromSeconds(21))
+            $bad = Get-TestSample -Errors 'BITS: no answer'
+            $bad.Jobs = $null
+            Update-PollerTarget -Target $target -Sample $bad
+            $target.State.TimeLeft | Should -Be ([timespan]::FromSeconds(21))
         }
 
         It 'logs when reading works again' {

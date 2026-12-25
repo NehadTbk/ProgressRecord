@@ -14,7 +14,8 @@ function New-Collector {
                           knows it has to close it
         - ExcludeAdapter  network adapters left out of the network speed
         - Buffer          the last 60 network speeds in Mbps, oldest first, not rounded
-        - Times           when each speed in Buffer was measured, same order
+        - Downloads       per running download its bytes over the last 30 seconds, for the
+                          time left (Add-DownloadSample)
         - Peak            highest network speed since the start, in Mbps
         - NetMbps         network speed of the last sample, in Mbps
         - DiskMBps        disk write speed of the last sample, in MB/s
@@ -61,7 +62,7 @@ function New-Collector {
         OwnsSession    = $ownsSession
         ExcludeAdapter = $ExcludeAdapter
         Buffer         = [System.Collections.Generic.Queue[double]]::new()
-        Times          = [System.Collections.Generic.Queue[datetime]]::new()
+        Downloads      = @{}
         Peak           = 0.0
         NetMbps        = 0.0
         DiskMBps       = 0.0

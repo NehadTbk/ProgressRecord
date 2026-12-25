@@ -12,6 +12,7 @@ BeforeAll {
     . "$srcFolder\Collector\Get-DiskWriteBytesPerSecond.ps1"
     . "$srcFolder\Collector\Add-CollectorSample.ps1"
     . "$srcFolder\Collector\Update-Collector.ps1"
+    . "$srcFolder\Collector\Add-DownloadSample.ps1"
     . "$srcFolder\Collector\Get-TimeLeft.ps1"
 
     # A collector without a real CimSession: every CIM call is mocked in the tests
@@ -66,7 +67,6 @@ Describe 'Add-CollectorSample' {
         $collector.DiskMBps | Should -Be 50
         $collector.Peak | Should -Be 100
         $collector.Buffer.Count | Should -Be 1
-        $collector.Times.Count | Should -Be 1
     }
 }
 
@@ -119,13 +119,11 @@ Describe 'Update-Collector' {
         $values[-1] | Should -Be 65
     }
 
-    It 'keeps the exact speed and its time in the buffer, so a trickle still counts' {
+    It 'keeps the exact speed in the buffer' {
         Use-FakeCim -Adapters @{ 'Ethernet' = 500 }
         Update-Collector -Collector $collector
         $collector.NetMbps | Should -Be 0
         @($collector.Buffer)[-1] | Should -Be 0.004
-        $collector.Times.Count | Should -Be 1
-        Get-TimeLeft -Collector $collector -BytesLeft 5000 | Should -Be ([timespan]::FromSeconds(10))
     }
 
     It 'only raises the peak, never lowers it' {
@@ -148,55 +146,102 @@ Describe 'Update-Collector' {
     }
 }
 
-Describe 'Get-TimeLeft' {
+Describe 'Add-DownloadSample' {
     BeforeEach {
-        $collector = Get-TestCollector
+        $downloads = @{}
+        $start = [datetime]'2026-12-25T12:00:00'
+        function Get-TestDownload {
+            param([string]$Id = 'a', [long]$Bytes = 0, [string]$Status = 'Downloading', [string]$Source = 'Bits')
+            [pscustomobject]@{ Id = $Id; Source = $Source; Status = $Status; BytesDone = $Bytes }
+        }
+    }
+
+    It 'keeps the bytes and the time of every running download' {
+        Add-DownloadSample -Downloads $downloads -Items @((Get-TestDownload -Bytes 10), (Get-TestDownload -Id 'b' -Bytes 20)) -Time $start
+        Add-DownloadSample -Downloads $downloads -Items @((Get-TestDownload -Bytes 15), (Get-TestDownload -Id 'b' -Bytes 40)) -Time $start.AddSeconds(1)
+        $downloads['Bits|a'].Bytes | Should -Be @(10, 15)
+        $downloads['Bits|b'].Bytes | Should -Be @(20, 40)
+        $downloads['Bits|a'][1].Time | Should -Be $start.AddSeconds(1)
+    }
+
+    It 'keeps downloads with the same id from two sources apart' {
+        Add-DownloadSample -Downloads $downloads -Items @((Get-TestDownload), (Get-TestDownload -Source 'Steam')) -Time $start
+        $downloads.Keys | Sort-Object | Should -Be @('Bits|a', 'Steam|a')
+    }
+
+    It 'only keeps the last 30 seconds, whatever the interval' {
+        foreach ($i in 0..20) {
+            Add-DownloadSample -Downloads $downloads -Items @(Get-TestDownload -Bytes $i) -Time $start.AddSeconds($i * 5)
+        }
+        $downloads['Bits|a'].Bytes | Should -Be @(14..20)
+    }
+
+    It 'skips a read it already has' {
+        foreach ($i in 1..3) { Add-DownloadSample -Downloads $downloads -Items @(Get-TestDownload -Bytes 10) -Time $start }
+        $downloads['Bits|a'] | Should -HaveCount 1
+    }
+
+    It 'starts again when the download has fewer bytes than before' {
+        Add-DownloadSample -Downloads $downloads -Items @(Get-TestDownload -Bytes 500) -Time $start
+        Add-DownloadSample -Downloads $downloads -Items @(Get-TestDownload -Bytes 5) -Time $start.AddSeconds(1)
+        $downloads['Bits|a'].Bytes | Should -Be @(5)
+    }
+
+    It 'starts again when the clock was set back' {
+        Add-DownloadSample -Downloads $downloads -Items @(Get-TestDownload -Bytes 10) -Time $start
+        Add-DownloadSample -Downloads $downloads -Items @(Get-TestDownload -Bytes 20) -Time $start.AddHours(-1)
+        $downloads['Bits|a'].Bytes | Should -Be @(20)
+    }
+
+    It 'forgets a download that is <_>' -ForEach 'Paused', 'Waiting', 'Done', 'Failed' {
+        Add-DownloadSample -Downloads $downloads -Items @(Get-TestDownload) -Time $start
+        Add-DownloadSample -Downloads $downloads -Items @(Get-TestDownload -Status $_) -Time $start.AddSeconds(1)
+        $downloads.Count | Should -Be 0
+    }
+
+    It 'forgets a download that is gone' {
+        Add-DownloadSample -Downloads $downloads -Items @(Get-TestDownload) -Time $start
+        Add-DownloadSample -Downloads $downloads -Items @() -Time $start.AddSeconds(1)
+        $downloads.Count | Should -Be 0
+    }
+}
+
+Describe 'Get-TimeLeft' {
+    BeforeAll {
+        # One sample per interval, with the given number of bytes
+        function Get-TestSampleList {
+            param([long[]]$Bytes, [double]$Interval = 1)
+            $start = [datetime]'2026-12-25T12:00:00'
+            for ($i = 0; $i -lt $Bytes.Count; $i++) { @{ Time = $start.AddSeconds($i * $Interval); Bytes = $Bytes[$i] } }
+        }
     }
 
     It 'divides the bytes left by the average speed' {
-        # 80 Mbps is 10 000 000 bytes per second
-        foreach ($i in 1..30) { $collector.Buffer.Enqueue(80) }
-        Get-TimeLeft -Collector $collector -BytesLeft 100000000 | Should -Be ([timespan]::FromSeconds(10))
+        # 1000 bytes in 2 seconds, first slow and then fast
+        Get-TimeLeft -Samples (Get-TestSampleList -Bytes 0, 100, 1000) -BytesLeft 5000 | Should -Be ([timespan]::FromSeconds(10))
     }
 
-    It 'only uses the last 30 values' {
-        foreach ($i in 1..30) { $collector.Buffer.Enqueue(1) }
-        foreach ($i in 1..30) { $collector.Buffer.Enqueue(80) }
-        Get-TimeLeft -Collector $collector -BytesLeft 100000000 | Should -Be ([timespan]::FromSeconds(10))
+    It 'works for any interval between two reads' {
+        Get-TimeLeft -Samples (Get-TestSampleList -Bytes 0, 1500, 3000 -Interval 3) -BytesLeft 5000 | Should -Be ([timespan]::FromSeconds(10))
     }
 
-    It 'works with fewer than 30 values' {
-        $collector.Buffer.Enqueue(40)
-        $collector.Buffer.Enqueue(120)
-        Get-TimeLeft -Collector $collector -BytesLeft 100000000 | Should -Be ([timespan]::FromSeconds(10))
+    It 'returns nothing with <Name>' -ForEach @(
+        @{ Name = 'no samples'; Bytes = @() }
+        @{ Name = 'one sample'; Bytes = @(100) }
+        @{ Name = 'no new bytes'; Bytes = @(100, 100, 100) }
+    ) {
+        Get-TimeLeft -Samples @(Get-TestSampleList -Bytes $Bytes) -BytesLeft 5000 | Should -BeNullOrEmpty
     }
 
-    It 'returns nothing when the speed is 0' {
-        foreach ($i in 1..5) { $collector.Buffer.Enqueue(0) }
-        Get-TimeLeft -Collector $collector -BytesLeft 100000000 | Should -BeNullOrEmpty
-    }
-
-    It 'returns nothing when the buffer is empty' {
-        Get-TimeLeft -Collector $collector -BytesLeft 100000000 | Should -BeNullOrEmpty
-    }
-
-    It 'averages the samples of the last 30 seconds, whatever the interval' {
-        # One sample every 5 seconds: 24 old ones at 8 Mbps, then the last 30 seconds at 80 Mbps
-        $start = [datetime]'2026-12-19T12:00:00'
-        foreach ($i in 0..29) {
-            $collector.Buffer.Enqueue($(if ($i -lt 24) { 8 } else { 80 }))
-            $collector.Times.Enqueue($start.AddSeconds($i * 5))
-        }
-        Get-TimeLeft -Collector $collector -BytesLeft 100000000 | Should -Be ([timespan]::FromSeconds(10))
+    It 'returns nothing for a download that was not seen yet' {
+        Get-TimeLeft -Samples $null -BytesLeft 5000 | Should -BeNullOrEmpty
     }
 
     It 'returns nothing for a time longer than a year instead of failing' {
-        $collector.Buffer.Enqueue(0.000001)
-        Get-TimeLeft -Collector $collector -BytesLeft ([long]::MaxValue) | Should -BeNullOrEmpty
+        Get-TimeLeft -Samples (Get-TestSampleList -Bytes 0, 1) -BytesLeft ([long]::MaxValue) | Should -BeNullOrEmpty
     }
 
     It 'returns zero when nothing is left' {
-        $collector.Buffer.Enqueue(80)
-        Get-TimeLeft -Collector $collector -BytesLeft 0 | Should -Be ([timespan]::Zero)
+        Get-TimeLeft -Samples (Get-TestSampleList -Bytes 0, 1) -BytesLeft 0 | Should -Be ([timespan]::Zero)
     }
 }

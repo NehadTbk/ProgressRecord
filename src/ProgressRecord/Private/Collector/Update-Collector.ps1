@@ -16,9 +16,8 @@ function Update-Collector {
         The CIM classes are used instead of Get-Counter because counter names are
         translated on a Dutch Windows, class names are not.
 
-        The exact network speed is added to the buffer of the last 60 samples, with the
-        time of the sample in Times (the oldest drop off), and Peak is raised when it is
-        higher. A failed read is logged through
+        The exact network speed is added to the buffer of the last 60 samples (the oldest
+        drop off), and Peak is raised when it is higher. A failed read is logged through
         Invoke-Safely and counts as 0, so the agent keeps going.
 
     .PARAMETER Collector
