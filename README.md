@@ -19,6 +19,55 @@ ProgressRecord is a PowerShell automation tool for Windows that tracks downloads
 - PowerShell 7.4 or newer
 - Pester 5 or newer and PSScriptAnalyzer, for development
 
+## How to use it
+
+Do these steps on the central PC, in PowerShell 7 (`pwsh`), from the repo folder.
+
+1. Downloaded the project as a zip? Unblock the files once, otherwise Windows can refuse to run them:
+
+   ```powershell
+   Get-ChildItem -Recurse | Unblock-File
+   ```
+
+2. Make your own config from the example:
+
+   ```powershell
+   Copy-Item .\config\settings.example.json .\config\settings.json
+   ```
+
+3. Open `config\settings.json` and change `Computers`. Keep the entry with `"IsCentral": true`, that is this PC. To follow only this PC, remove the `PR-VM01` entry and the comma before it. To follow another PC, see [Prepare another PC](#prepare-another-pc).
+4. Start the agent:
+
+   ```powershell
+   Import-Module .\src\ProgressRecord\ProgressRecord.psd1
+   Start-ProgressRecord -ConfigPath .\config\settings.json
+   ```
+
+   The example config has `DryRun` on. Everything is shown, but the buttons only write to the log what they would do, and the window shows DRY RUN. To make the buttons work, set `DryRun` to `false` in the config, or add `-DryRun:$false` to the command.
+5. No download running? Start a test download of 1 GB in a second PowerShell window, and remove it again when you are done:
+
+   ```powershell
+   .\tools\Start-TestDownload.ps1
+   .\tools\Start-TestDownload.ps1 -Remove
+   ```
+
+6. Stop the agent by closing the window or with Ctrl+C.
+
+### The window
+
+- The first screen shows all PCs, with their status, network speed, progress and time left.
+- Click a PC for its details. Back returns to all PCs.
+- Pause, Resume and Cancel work on the download on the screen. Cancel removes the download right away, without asking first.
+- Offline means that the PC doesn't answer. Lost means that it stopped answering before its download was finished. The agent keeps trying to reach it.
+
+### Good to know
+
+- Restart the agent after a change in the config. With a mistake in the config, the agent says what is wrong and uses the last valid config. If there is none, it doesn't start.
+- The log is in `%LOCALAPPDATA%\ProgressRecord\logs`, one file per day. Look there first when something doesn't work.
+- Without administrator rights you only see your own downloads on this PC. Start PowerShell as administrator to see those of all users.
+- The rules in the config, like `ShutdownWhenDone`, are checked but don't do anything yet.
+- `Get-Help Start-ProgressRecord -Full` shows all options.
+
 ## Project structure
 
 | Folder | What is in it |
