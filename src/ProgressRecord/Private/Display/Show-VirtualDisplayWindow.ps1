@@ -88,10 +88,15 @@ function Show-VirtualDisplayWindow {
         $script:dryRunLabel.ForeColor = [System.Drawing.Color]::DarkRed
         $script:dryRunLabel.Text = 'DRY RUN'
 
-        $script:netLabel = Add-FormLabel 12 40 300 $bigFont
-        $script:netLabel.Height = 40
-        $script:peakLabel = Add-FormLabel 12 82 150 $null
-        $script:diskLabel = Add-FormLabel 170 82 150 $null
+        # Everything on the PC counts in this speed, so it can be high while the download is paused
+        $netCaption = Add-FormLabel 12 34 300 $null
+        $netCaption.Height = 20
+        $netCaption.ForeColor = [System.Drawing.Color]::DimGray
+        $netCaption.Text = 'Network speed of this PC'
+        $script:netLabel = Add-FormLabel 12 52 300 $bigFont
+        $script:netLabel.Height = 36
+        $script:peakLabel = Add-FormLabel 12 88 150 $null
+        $script:diskLabel = Add-FormLabel 170 88 150 $null
 
         $script:downloadBar = [System.Windows.Forms.ProgressBar]::new()
         $script:downloadBar.Location = [System.Drawing.Point]::new(12, 114)
