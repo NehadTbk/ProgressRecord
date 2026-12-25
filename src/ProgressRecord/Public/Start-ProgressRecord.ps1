@@ -10,7 +10,8 @@ function Start-ProgressRecord {
 
         The other PCs in the config are read in the background, every
         Agent.RemoteIntervalSeconds. The agent never waits for them, so a PC that is slow
-        or off doesn't hold up this one. The display shows this PC for now.
+        or off doesn't hold up this one. The display starts with an overview of all PCs,
+        and shows the details of one PC after a click on it.
 
         A slow round doesn't push the next one back: the agent only waits for what is
         left of the interval.
@@ -68,6 +69,9 @@ function Start-ProgressRecord {
     }
 
     $computers = @(Get-ProgressRecordComputer -Config $config)
+    $central = $computers[0]
+    # The PC on the detail screen, the display can choose another one
+    $selection = @{ Name = $central.Name }
     $interval = [timespan]::FromSeconds($config.Agent.LocalIntervalSeconds)
     $dryRun = if ($PSBoundParameters.ContainsKey('DryRun')) { [bool]$DryRun } else { [bool]$config.Agent.DryRun }
     # -WhatIf (or No at -Confirm) also means dry run: then actions on downloads are only logged
@@ -106,7 +110,10 @@ function Start-ProgressRecord {
             if ($poller) {
                 $null = Invoke-Safely -Source 'Poller' -ScriptBlock { Invoke-PollerRound -Poller $poller -DryRun:$dryRun }
             }
-            $null = Invoke-AgentRound -Collector $collector -Adapters $adapters -Display $screen -DryRun:$dryRun
+            # A failed round is logged and skipped, it never stops the agent
+            $null = Invoke-Safely -Source 'Agent' -ScriptBlock {
+                Invoke-AgentRound -Collector $collector -Adapters $adapters -Display $screen -Computer $central -Targets $poller.Targets -Selection $selection -DryRun:$dryRun
+            }
 
             $wait = $interval - $stopwatch.Elapsed
             if ($wait -gt [timespan]::Zero -and ($MaxRounds -eq 0 -or $round -lt $MaxRounds)) {

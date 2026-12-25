@@ -131,6 +131,12 @@ Describe 'New-AgentState' {
         $state = New-AgentState -Collector $collector -Items @(Get-TestItem -Done 0 -Total 3000000) -Adapters @($adapter)
         $state.TimeLeft | Should -Be ([timespan]::FromSeconds(3))
     }
+
+    It 'also works out the time left of a download of 100 GB' {
+        foreach ($i in 1..5) { $collector.Buffer.Enqueue(800) }  # 100 000 000 bytes per second
+        $state = New-AgentState -Collector $collector -Items @(Get-TestItem -Done 0 -Total 100000000000) -Adapters @($adapter)
+        $state.TimeLeft | Should -Be ([timespan]::FromSeconds(1000))
+    }
 }
 
 Describe 'Invoke-AgentRound' {
@@ -208,6 +214,105 @@ Describe 'Invoke-AgentRound' {
     }
 }
 
+Describe 'Invoke-AgentRound when a part of the round fails' {
+    BeforeEach {
+        $script:ProgressRecordLogFolder = Join-Path $TestDrive ([guid]::NewGuid())
+        $collector = Get-TestCollector
+        $adapter = Get-TestAdapter -Items @(Get-TestItem -Id 'job7')
+        $display = Get-TestDisplay -Commands 'CANCEL job7'
+        Mock Update-Collector { }
+    }
+
+    It 'never runs a press from a failed round later' {
+        $script:broken = $true
+        Mock New-AgentState { if ($script:broken) { throw 'state is broken' }; [ordered]@{ Focus = Get-TestItem -Id 'job7'; Status = 'downloading'; Actions = @('Pause', 'Cancel') } }
+        $null = Invoke-AgentRound -Collector $collector -Adapters @($adapter) -Display $display -WarningAction SilentlyContinue
+        $script:broken = $false
+        $null = Invoke-AgentRound -Collector $collector -Adapters @($adapter) -Display $display
+        $adapter.Calls | Should -HaveCount 0
+        $log = Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw
+        $log | Should -Match '\[Error\] \[Agent\] state is broken'
+        $log | Should -Match 'Cancel ignored'
+    }
+
+    It 'shows this PC without buttons when its state fails, still as a dry run' {
+        Mock New-AgentState { throw 'state is broken' }
+        $null = Invoke-AgentRound -Collector $collector -Adapters @($adapter) -Display $display -DryRun -WarningAction SilentlyContinue
+        $line = $display.Lines[0] | ConvertFrom-Json
+        $line.status | Should -Be 'offline'
+        @($line.actions) | Should -HaveCount 0
+        $line.dryRun | Should -BeTrue
+    }
+
+    It 'sends nothing but still reads the buttons when the line fails' {
+        Mock ConvertTo-ProgressRecordLine { throw 'line is broken' }
+        $null = Invoke-AgentRound -Collector $collector -Adapters @($adapter) -Display $display -WarningAction SilentlyContinue
+        $display.Lines | Should -HaveCount 0
+        # The state is fresh and the download is still the one on the screen
+        $adapter.Calls | Should -Be @('Cancel job7')
+    }
+}
+
+Describe 'Invoke-AgentRound with other PCs' {
+    BeforeEach {
+        $script:ProgressRecordLogFolder = Join-Path $TestDrive ([guid]::NewGuid())
+        $collector = Get-TestCollector
+        Mock Update-Collector { }
+        $mine = Get-TestAdapter -Items @(Get-TestItem -Id 'job1')
+        $theirs = Get-TestAdapter
+        $state = New-AgentState -Collector $collector -Items @(Get-TestItem -Id 'job2') -Adapters @($theirs)
+        $round = @{
+            Collector = $collector
+            Adapters  = @($mine)
+            Computer  = @{ Name = 'Central-PC'; Group = 'Main' }
+            Targets   = @(
+                @{ Name = 'PC-A'; Group = 'VMs'; State = $state; Adapters = @($theirs) }
+                @{ Name = 'PC-B'; Group = 'VMs'; State = $null; Adapters = @() }
+            )
+            Selection = @{ Name = 'Central-PC' }
+        }
+    }
+
+    It 'sends all PCs, with the central one first and in the details' {
+        $display = Get-TestDisplay
+        $null = Invoke-AgentRound @round -Display $display
+        $line = $display.Lines[0] | ConvertFrom-Json
+        $line.pcs.name | Should -Be @('Central-PC', 'PC-A', 'PC-B')
+        $line.pc | Should -Be 'Central-PC'
+        $line.id | Should -Be 'job1'
+    }
+
+    It 'shows another PC from the next round after SHOW, and its buttons act on that PC' {
+        $display = Get-TestDisplay -Commands 'SHOW PC-A', 'PAUSE job2'
+        $null = Invoke-AgentRound @round -Display $display
+        $null = Invoke-AgentRound @round -Display $display
+        ($display.Lines[1] | ConvertFrom-Json).pc | Should -Be 'PC-A'
+        ($display.Lines[1] | ConvertFrom-Json).id | Should -Be 'job2'
+        $theirs.Calls | Should -Be @('Pause job2')
+        $mine.Calls | Should -HaveCount 0
+    }
+
+    It 'does not pass a press on when the download is on another PC than the one on the screen' {
+        $null = Invoke-AgentRound @round -Display (Get-TestDisplay -Commands 'CANCEL job2')
+        $theirs.Calls | Should -HaveCount 0
+        $mine.Calls | Should -HaveCount 0
+    }
+
+    It 'ignores and logs SHOW with an unknown name' {
+        $null = Invoke-AgentRound @round -Display (Get-TestDisplay -Commands 'SHOW PC-X') -WarningAction SilentlyContinue
+        $round.Selection.Name | Should -Be 'Central-PC'
+        Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw | Should -Match "Show ignored, there is no PC named 'PC-X'"
+    }
+
+    It 'can show a PC that never answered, its buttons do nothing' {
+        $display = Get-TestDisplay -Commands 'SHOW PC-B', 'PAUSE job1'
+        $null = Invoke-AgentRound @round -Display $display
+        $null = Invoke-AgentRound @round -Display $display
+        ($display.Lines[1] | ConvertFrom-Json).status | Should -Be 'offline'
+        $mine.Calls | Should -HaveCount 0
+    }
+}
+
 Describe 'Start-ProgressRecord' {
     BeforeEach {
         $script:ProgressRecordLogFolder = Join-Path $TestDrive ([guid]::NewGuid())
@@ -252,6 +357,22 @@ Describe 'Start-ProgressRecord' {
         $script:display.Lines | Should -HaveCount 2
         Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw |
             Should -Match '\[Error\] \[Poller\] poller broken'
+    }
+
+    It 'logs and skips a round that fails, and goes on with the next one' {
+        $script:tries = 0
+        Mock ConvertTo-ProgressRecordLine { $script:tries++; if ($script:tries -eq 1) { throw 'line is broken' }; 'line' }
+        Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 3 -WarningAction SilentlyContinue
+        $script:display.Lines | Should -HaveCount 2
+        Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw | Should -Match '\[Error\] \[Agent\] line is broken'
+    }
+
+    It 'keeps the chosen PC for the next rounds' {
+        Mock New-ComputerPoller { @{ Pool = $null; Targets = @(@{ Name = 'PR-VM01'; Group = 'VMs'; State = $null; Adapters = @() }) } }
+        Mock Invoke-PollerRound { }
+        $script:display = Get-TestDisplay -Commands 'SHOW PR-VM01'
+        Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 3
+        @($script:display.Lines | ForEach-Object { ($_ | ConvertFrom-Json).pc }) | Should -Be @('Central-PC', 'PR-VM01', 'PR-VM01')
     }
 
     It 'only sleeps what is left of the interval' {

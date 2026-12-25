@@ -45,8 +45,9 @@ function Stop-ComputerPoller {
     $running = @(foreach ($target in $Poller.Targets) {
             foreach ($job in $target.Job, $target.Abandoned) {
                 if (-not $job) { continue }
-                # Closing is what has to happen anyway, so that one may finish
-                if (-not $job.Handle.IsCompleted -and $job.Command -ne 'Close-ComputerSession') {
+                # Closing is what has to happen anyway and an action was asked for, so
+                # those may finish
+                if (-not $job.Handle.IsCompleted -and $job.Command -notin 'Close-ComputerSession', 'Invoke-ComputerAction') {
                     [void]$job.Shell.BeginStop($null, $null)
                 }
                 $job
@@ -58,6 +59,7 @@ function Stop-ComputerPoller {
     $closing = @(foreach ($target in $Poller.Targets) {
             $sessions = [System.Collections.Generic.List[object]]::new()
             $readHangs = $false
+            $actionAnswer = $null
             foreach ($job in $target.Job, $target.Abandoned) {
                 if (-not $job) { continue }
                 if (-not $job.Handle.IsCompleted) {
@@ -70,10 +72,19 @@ function Stop-ComputerPoller {
                 try {
                     $answer = Receive-PollerJob -Job $job
                     if ($job.Command -eq 'Open-ComputerSession') { $sessions.Add($answer) }
+                    if ($job -eq $target.Job -and $job.Action) { $actionAnswer = $answer }
                 }
                 catch {
                     Write-Verbose "Work for $($target.Name) ended without an answer: $($_.Exception.Message)"
                 }
+            }
+            foreach ($action in $target.ActionQueue) {
+                $end = if (-not $action.Started) { 'dropped, the agent stops' }
+                elseif ($actionAnswer.Done) { 'done' }
+                elseif ($actionAnswer.Error) { "failed: $($actionAnswer.Error)" }
+                else { 'got no answer before the agent stopped' }
+                $level = if ($end -eq 'done') { 'Info' } else { 'Warning' }
+                Write-ProgressRecordLog -Level $level -Source $action.Source -Message "$($action.Action) $end" -Data ([ordered]@{ Id = $action.Id })
             }
             $target.Job = $null
             $target.Abandoned = $null

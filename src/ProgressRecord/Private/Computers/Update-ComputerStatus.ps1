@@ -59,6 +59,14 @@ function Update-ComputerStatus {
         $Target.Status = if ($unfinished) { 'lost' } else { 'offline' }
         $message = if ($unfinished) { "Lost during a download: $Reason" } else { "Offline: $Reason" }
         Write-ProgressRecordLog -Level Warning -Source $source -Message $message
+
+        # Never kept for later: a cancel could then still happen an hour after the press
+        while ($Target.ActionQueue.Count -gt 0) {
+            $action = $Target.ActionQueue.Dequeue()
+            $end = if ($action.Started) { 'got no answer, the next read shows whether it worked' }
+            else { "dropped, the PC doesn't answer" }
+            Write-ProgressRecordLog -Level Warning -Source $action.Source -Message "$($action.Action) $end" -Data ([ordered]@{ Id = $action.Id })
+        }
     }
 
     if ($Target.State) {

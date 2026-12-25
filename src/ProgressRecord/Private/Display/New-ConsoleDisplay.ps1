@@ -9,7 +9,7 @@ function New-ConsoleDisplay {
         - Name     the name of the display, used in the log
         - Send     a script block that gets one JSON line
         - Receive  a script block that returns the commands pressed since the last call
-                   (PAUSE, RESUME or CANCEL)
+                   (PAUSE, RESUME, CANCEL or SHOW)
 
         The virtual display and the serial link to the ESP32 have the same shape, so the
         agent loop works with any of them. This one has no buttons, it is used to check

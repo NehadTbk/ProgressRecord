@@ -264,6 +264,20 @@ Describe 'New-BitsAdapter for another PC' {
         $adapter.Supports | Should -HaveCount 0
     }
 
+    It 'puts its actions in the queue and never acts on this PC' {
+        Mock Get-BitsTransfer { throw 'read BITS on this PC' }
+        $pc = 'PC-A'
+        $queue = [System.Collections.Generic.Queue[object]]::new()
+        $adapter = New-BitsAdapter -Latest $latest -ActionQueue $queue -ComputerName $pc
+        Test-AdapterContract -Adapter $adapter | Should -BeTrue
+        & $adapter.Pause 'job1'
+        & $adapter.Cancel 'job2'
+        $queue.Action | Should -Be @('Pause', 'Cancel')
+        $queue.Id | Should -Be @('job1', 'job2')
+        $queue.Peek().Source | Should -Be 'Adapter Bits on PC-A'
+        $queue.Peek().Started | Should -BeFalse
+    }
+
     It 'uses the jobs it is given, never BITS on this PC' {
         Mock Get-BitsTransfer { throw 'read BITS on this PC' }
         $latest.Jobs = @(Get-FakeJobInfo -Bytes 250)

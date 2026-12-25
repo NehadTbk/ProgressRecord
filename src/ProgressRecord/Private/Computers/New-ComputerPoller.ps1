@@ -9,13 +9,15 @@ function New-ComputerPoller {
 
         - Pool     the RunspacePool, or $null when there are no other PCs
         - Targets  one hashtable per other PC:
-          - Name, IntervalSeconds   from the config
+          - Name, Group, IntervalSeconds  from the config
           - CimSession, PSSession   the connections, $null until they are open
           - Job, JobStarted         the work that runs in the background now, one at most
           - LateLogged              true when that job was already logged as late
           - Abandoned               work that hung and was left behind, or old connections
                                     that are being closed, one at most
           - ToClose                 the old connections that still have to be closed
+          - ActionQueue             the button presses for this PC that are not finished, the
+                                    first one can be running
           - Status                  online, offline or lost (Update-ComputerStatus)
           - Broken                  true when the PC has to be connected again
           - FirstRead               true until the first answer after connecting
@@ -62,8 +64,10 @@ function New-ComputerPoller {
     try {
         $poller.Targets = @(foreach ($computer in $remote) {
                 $latest = @{ Jobs = @(); Time = $null }
+                $actionQueue = [System.Collections.Generic.Queue[object]]::new()
                 $target = @{
                     Name            = $computer.Name
+                    Group           = $computer.Group
                     IntervalSeconds = $computer.IntervalSeconds
                     CimSession      = $null
                     PSSession       = $null
@@ -72,6 +76,7 @@ function New-ComputerPoller {
                     LateLogged      = $false
                     Abandoned       = $null
                     ToClose         = [System.Collections.Generic.Queue[object]]::new()
+                    ActionQueue     = $actionQueue
                     Status          = 'offline'
                     Broken          = $false
                     FirstRead       = $true
@@ -84,7 +89,7 @@ function New-ComputerPoller {
                     Failing         = $false
                     Collector       = New-Collector -NoSession
                     Latest          = $latest
-                    Adapters        = @(New-BitsAdapter -Latest $latest)
+                    Adapters        = @(New-BitsAdapter -Latest $latest -ActionQueue $actionQueue -ComputerName $computer.Name)
                     Items           = @()
                     State           = $null
                 }

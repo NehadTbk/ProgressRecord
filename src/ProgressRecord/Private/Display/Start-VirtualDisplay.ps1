@@ -9,7 +9,8 @@ function Start-VirtualDisplay {
         two thread safe queues:
 
         - lines in:     the agent puts the JSON line in, the window shows the newest one
-        - commands out: a button press puts PAUSE, RESUME or CANCEL in, the agent takes it
+        - commands out: a button press puts PAUSE, RESUME or CANCEL in and a click on a PC
+          SHOW, the agent takes it
 
         That is the same as the serial link to the ESP32 (M6): lines one way, commands
         the other way.
@@ -19,7 +20,7 @@ function Start-VirtualDisplay {
         - IsClosed  returns $true once the window is closed
         - Close     closes the window and the runspace (Stop-VirtualDisplay)
 
-        The window keeps its own last 60 network speeds for the graph.
+        The window keeps its own last 60 network speeds of every PC for the graphs.
 
     .PARAMETER Title
         The window title.

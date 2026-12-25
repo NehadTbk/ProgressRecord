@@ -19,7 +19,14 @@ function New-BitsAdapter {
     .PARAMETER Latest
         For another PC: a hashtable with Jobs (what Get-BitsJobInfo returned there) and
         Time (when they were read). The adapter then works with these jobs instead of
-        reading BITS on this PC, and only reads progress.
+        reading BITS on this PC, and only reads progress unless ActionQueue is given.
+
+    .PARAMETER ActionQueue
+        For another PC: the queue its actions go into. Invoke-PollerRound sends them, because
+        the connection to that PC can be busy with a read.
+
+    .PARAMETER ComputerName
+        For another PC: its name, only used in the log.
 
     .PARAMETER AllUsers
         Follow the jobs of every user. Defaults to $true when running as administrator.
@@ -36,7 +43,11 @@ function New-BitsAdapter {
     param(
         [bool]$AllUsers = (Test-IsAdministrator),
 
-        [System.Collections.IDictionary]$Latest
+        [System.Collections.IDictionary]$Latest,
+
+        [System.Collections.Generic.Queue[object]]$ActionQueue,
+
+        [string]$ComputerName
     )
 
     if (-not $Latest -and -not $AllUsers) {
@@ -71,9 +82,21 @@ function New-BitsAdapter {
     }
 
     if ($Latest) {
-        # Only reads progress: the actions above would look for the job on this PC
-        $adapter.Supports = @()
-        foreach ($action in 'Pause', 'Resume', 'Cancel') { $adapter.Remove($action) }
+        # The actions above would look for the job on this PC
+        $adapter.Computer = $ComputerName
+        if ($null -ne $ActionQueue) {
+            $adapter.ActionQueue = $ActionQueue
+            foreach ($action in $adapter.Supports) {
+                $adapter[$action] = {
+                    param($Id)
+                    $ActionQueue.Enqueue(@{ Action = $action; Id = $Id; Source = "Adapter Bits on $ComputerName"; Time = Get-Date; Started = $false })
+                }.GetNewClosure()
+            }
+        }
+        else {
+            foreach ($action in $adapter.Supports) { $adapter.Remove($action) }
+            $adapter.Supports = @()
+        }
     }
     $adapter
 }
