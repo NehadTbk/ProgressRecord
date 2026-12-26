@@ -80,6 +80,7 @@ function Start-ProgressRecord {
     }
 
     $collector = $null
+    $adapters = @()
     $poller = $null
     $screen = $null
     $stopwatch = [System.Diagnostics.Stopwatch]::new()
@@ -87,7 +88,7 @@ function Start-ProgressRecord {
     try {
         # Inside the try, so a failing start still closes what was already opened
         $collector = New-Collector
-        $adapters = @((New-BitsAdapter), (New-SteamAdapter) | Where-Object { Test-AdapterContract -Adapter $_ })
+        $adapters = @((New-BitsAdapter), (New-SteamAdapter), (New-WindowsUpdateAdapter) | Where-Object { Test-AdapterContract -Adapter $_ })
         $screen = if ($Display -eq 'Virtual') { Start-VirtualDisplay } else { New-ConsoleDisplay }
 
         Write-ProgressRecordLog -Source 'Agent' -Message 'Agent started' -Data ([ordered]@{
@@ -127,6 +128,9 @@ function Start-ProgressRecord {
         }
         if ($poller) {
             $null = Invoke-Safely -Source 'Poller' -ScriptBlock { Stop-ComputerPoller -Poller $poller }
+        }
+        foreach ($adapter in $adapters) {
+            if ($adapter.Close) { $null = Invoke-Safely -Source "Adapter $($adapter.Name)" -ScriptBlock { & $adapter.Close } }
         }
         if ($collector -and $collector.OwnsSession -and $collector.Session) {
             # Our own session, also closed in a dry run

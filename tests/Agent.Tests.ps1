@@ -396,6 +396,7 @@ Describe 'Start-ProgressRecord' {
         Mock Update-Collector { }
         Mock New-BitsAdapter { Get-TestAdapter -Name 'Bits' }
         Mock New-SteamAdapter { Get-TestAdapter -Name 'Steam' }
+        Mock New-WindowsUpdateAdapter { Get-TestAdapter -Name 'WindowsUpdate' }
         Mock New-ConsoleDisplay { $script:display }
         Mock Start-VirtualDisplay { $script:display }
         Mock Start-Sleep { }
@@ -455,12 +456,12 @@ Describe 'Start-ProgressRecord' {
     It 'skips an adapter that breaks the contract' {
         Mock New-BitsAdapter { @{ Name = 'Bad' } }
         Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1 -WarningAction SilentlyContinue
-        Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw | Should -Match 'Adapters=Steam '
+        Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw | Should -Match 'Adapters=Steam,WindowsUpdate '
     }
 
-    It 'follows BITS and Steam on this PC' {
+    It 'follows BITS, Steam and Windows Update on this PC' {
         Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1
-        Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw | Should -Match 'Adapters=Bits,Steam '
+        Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw | Should -Match 'Adapters=Bits,Steam,WindowsUpdate '
     }
 
     It 'opens the virtual display by default and the console display on request' {
@@ -489,6 +490,20 @@ Describe 'Start-ProgressRecord' {
         Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1
         Get-ChildItem -Path $configFolder -Filter *.log | Get-Content -Raw | Should -Match 'Agent stopped'
         $script:ProgressRecordLogFolder | Should -Be $before
+    }
+
+    It 'closes an adapter that has something open, also when the start fails (<Name>)' -ForEach @(
+        @{ Name = 'normal stop'; Fails = $false }
+        @{ Name = 'start fails'; Fails = $true }
+    ) {
+        $script:adapterClosed = 0
+        Mock New-WindowsUpdateAdapter { $a = Get-TestAdapter -Name 'WindowsUpdate'; $a.Close = { $script:adapterClosed++ }; $a }
+        if ($Fails) {
+            Mock Start-VirtualDisplay { throw 'no window' }
+            { Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1 } | Should -Throw '*no window*'
+        }
+        else { Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1 }
+        $script:adapterClosed | Should -Be 1
     }
 
     It 'closes the CIM session when the start fails after the collector' {

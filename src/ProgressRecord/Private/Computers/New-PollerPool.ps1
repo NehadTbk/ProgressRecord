@@ -1,9 +1,12 @@
 function New-PollerPool {
     <#
     .SYNOPSIS
-        Opens the RunspacePool that reads the other PCs in the background.
+        Opens a RunspacePool for the reads that run in the background.
 
     .DESCRIPTION
+        One pool reads the other PCs, and Windows Update on this PC has a small one of its
+        own, so a slow PC and a slow read here can't hold up each other.
+
         The runspaces in the pool don't load the module, they only get CimCmdlets and the
         few functions that run there.
 
@@ -37,14 +40,15 @@ function New-PollerPool {
     $initial.ImportPSModule('CimCmdlets')
 
     $functions = @{
-        'Open-ComputerSession'        = ${function:Open-ComputerSession}
-        'Close-ComputerSession'       = ${function:Close-ComputerSession}
-        'Read-ComputerSample'         = ${function:Read-ComputerSample}
-        'Get-NetworkBytesPerSecond'   = ${function:Get-NetworkBytesPerSecond}
-        'Get-DiskWriteBytesPerSecond' = ${function:Get-DiskWriteBytesPerSecond}
-        'Get-BitsJobInfo'             = ${function:Get-BitsJobInfo}
-        'Invoke-ComputerAction'       = ${function:Invoke-ComputerAction}
-        'Invoke-BitsJobAction'        = ${function:Invoke-BitsJobAction}
+        'Open-ComputerSession'         = ${function:Open-ComputerSession}
+        'Close-ComputerSession'        = ${function:Close-ComputerSession}
+        'Read-ComputerSample'          = ${function:Read-ComputerSample}
+        'Get-NetworkBytesPerSecond'    = ${function:Get-NetworkBytesPerSecond}
+        'Get-DiskWriteBytesPerSecond'  = ${function:Get-DiskWriteBytesPerSecond}
+        'Get-BitsJobInfo'              = ${function:Get-BitsJobInfo}
+        'Get-DeliveryOptimizationInfo' = ${function:Get-DeliveryOptimizationInfo}
+        'Invoke-ComputerAction'        = ${function:Invoke-ComputerAction}
+        'Invoke-BitsJobAction'         = ${function:Invoke-BitsJobAction}
     }
     foreach ($name in $functions.Keys) {
         $initial.Commands.Add([System.Management.Automation.Runspaces.SessionStateFunctionEntry]::new($name, [string]$functions[$name]))
