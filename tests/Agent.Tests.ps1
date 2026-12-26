@@ -13,7 +13,6 @@ BeforeAll {
             Session        = $null
             OwnsSession    = $false
             ExcludeAdapter = @()
-            Buffer         = [System.Collections.Generic.Queue[double]]::new()
             Downloads      = @{}
             Peak           = 0.0
             NetMbps        = 0.0
@@ -103,6 +102,31 @@ Describe 'New-AgentState' {
         (New-AgentState -Collector $collector -Items $items -Adapters @($adapter)).Focus.Id | Should -Be 'big'
     }
 
+    It 'puts a <_> download without buttons last, because it can stay like that for weeks' -ForEach 'Paused', 'Waiting' {
+        $game = Get-TestAdapter -Name 'Game'
+        $game.Supports = @()
+        $items = @(
+            Get-TestItem -Id 'game' -Source 'Game' -Status $_ -Done 0 -Total 90000
+            Get-TestItem -Id 'job1' -Total $null
+        )
+        (New-AgentState -Collector $collector -Items $items -Adapters @($game, $adapter)).Focus.Id | Should -Be 'job1'
+        (New-AgentState -Collector $collector -Items $items[0] -Adapters @($game, $adapter)).Focus.Id | Should -Be 'game'
+    }
+
+    It 'keeps a paused download with buttons on the screen next to a smaller one that runs' {
+        $items = @(Get-TestItem -Id 'paused' -Status Paused -Total 90000; Get-TestItem -Id 'small')
+        (New-AgentState -Collector $collector -Items $items -Adapters @($adapter)).Focus.Id | Should -Be 'paused'
+    }
+
+    It 'shows a running download without buttons when it has the most left' {
+        $game = Get-TestAdapter -Name 'Game'
+        $game.Supports = @()
+        $items = @(Get-TestItem -Id 'game' -Source 'Game' -Total 90000; Get-TestItem -Id 'job1')
+        $state = New-AgentState -Collector $collector -Items $items -Adapters @($game, $adapter)
+        $state.Focus.Id | Should -Be 'game'
+        @($state.Actions) | Should -HaveCount 0
+    }
+
     It 'prefers an unfinished download over a finished one' {
         $items = @(Get-TestItem -Id 'done' -Status Done -Done 1000; Get-TestItem -Id 'paused' -Status Paused)
         (New-AgentState -Collector $collector -Items $items -Adapters @($adapter)).Focus.Id | Should -Be 'paused'
@@ -141,7 +165,6 @@ Describe 'New-AgentState' {
         }
 
         It 'uses the speed of the download itself, not that of the PC' {
-            $collector.Buffer.Enqueue(800)
             $collector.NetMbps = 800
             $state = Get-LastState -Rounds @(
                 (Get-TestItem -Done 0 -Total 4000000), (Get-TestItem -Done 1000000 -Total 4000000)
@@ -372,6 +395,7 @@ Describe 'Start-ProgressRecord' {
         Mock New-Collector { Get-TestCollector }
         Mock Update-Collector { }
         Mock New-BitsAdapter { Get-TestAdapter -Name 'Bits' }
+        Mock New-SteamAdapter { Get-TestAdapter -Name 'Steam' }
         Mock New-ConsoleDisplay { $script:display }
         Mock Start-VirtualDisplay { $script:display }
         Mock Start-Sleep { }
@@ -431,7 +455,12 @@ Describe 'Start-ProgressRecord' {
     It 'skips an adapter that breaks the contract' {
         Mock New-BitsAdapter { @{ Name = 'Bad' } }
         Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1 -WarningAction SilentlyContinue
-        Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw | Should -Match 'Adapters= '
+        Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw | Should -Match 'Adapters=Steam '
+    }
+
+    It 'follows BITS and Steam on this PC' {
+        Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1
+        Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw | Should -Match 'Adapters=Bits,Steam '
     }
 
     It 'opens the virtual display by default and the console display on request' {

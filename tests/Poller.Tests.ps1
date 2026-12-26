@@ -442,7 +442,7 @@ Describe 'Poller' {
             $target.Status | Should -Be 'lost'
             $target.Broken | Should -BeTrue
             $target.State.Items | Should -HaveCount 1
-            $target.Collector.Buffer | Should -HaveCount 1
+            $target.Collector.NetMbps | Should -Be 100
         }
 
         It 'works out the time left from the answers of the PC, and never counts one answer twice' {

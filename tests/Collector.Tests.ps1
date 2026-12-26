@@ -41,7 +41,7 @@ Describe 'New-Collector' {
         $collector = Get-TestCollector
         $collector.Session | Should -Be 'fake session'
         $collector.OwnsSession | Should -BeTrue
-        $collector.Buffer.Count | Should -Be 0
+        $collector.Downloads.Count | Should -Be 0
         $collector.Peak | Should -Be 0
         Should -Invoke New-CimSession -Times 1 -Exactly
     }
@@ -66,7 +66,6 @@ Describe 'Add-CollectorSample' {
         $collector.NetMbps | Should -Be 100
         $collector.DiskMBps | Should -Be 50
         $collector.Peak | Should -Be 100
-        $collector.Buffer.Count | Should -Be 1
     }
 }
 
@@ -106,24 +105,6 @@ Describe 'Update-Collector' {
         }
         Update-Collector -Collector $collector
         $collector.NetMbps | Should -Be 10
-    }
-
-    It 'keeps at most 60 values and drops the oldest first' {
-        foreach ($i in 1..65) {
-            Use-FakeCim -Adapters @{ 'Ethernet' = $i * 125000 }
-            Update-Collector -Collector $collector
-        }
-        $values = @($collector.Buffer)
-        $values | Should -HaveCount 60
-        $values[0] | Should -Be 6
-        $values[-1] | Should -Be 65
-    }
-
-    It 'keeps the exact speed in the buffer' {
-        Use-FakeCim -Adapters @{ 'Ethernet' = 500 }
-        Update-Collector -Collector $collector
-        $collector.NetMbps | Should -Be 0
-        @($collector.Buffer)[-1] | Should -Be 0.004
     }
 
     It 'only raises the peak, never lowers it' {

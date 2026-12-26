@@ -7,7 +7,7 @@ function New-AgentState {
         The state is what the displays show and what the rules read (M5). It holds:
 
         - Time       when the round ran
-        - NetMbps, PeakMbps, DiskMBps, Buffer
+        - NetMbps, PeakMbps, DiskMBps
                      from the collector
         - Items      every progress item of every adapter
         - Focus      the download the display shows and the buttons act on
@@ -18,9 +18,10 @@ function New-AgentState {
                      and what fits the status (no Pause on a paused download)
 
         The focus download is the unfinished one with the most bytes left. A download
-        with an unknown size comes after the ones with a known size. When nothing is
-        unfinished, a failed download comes before a finished one, so an error stays
-        visible.
+        with an unknown size comes after the ones with a known size. A paused or waiting
+        download that has no buttons comes last: a game that stays paused in Steam for weeks
+        would otherwise hide a download that runs. When nothing is unfinished, a failed
+        download comes before a finished one, so an error stays visible.
 
     .PARAMETER Collector
         The collector, updated for this round. Its Downloads get the bytes of this round.
@@ -59,10 +60,12 @@ function New-AgentState {
     # Every download, not only the focus: another one that becomes the focus then has its time left right away
     Add-DownloadSample -Downloads $Collector.Downloads -Items $items -Time $Time
 
+    $withButtons = @($Adapters | Where-Object { @($_.Supports).Count -gt 0 } | ForEach-Object { $_.Name })
     $unfinished = @($items | Where-Object { $_.Status -in 'Downloading', 'Waiting', 'Paused' })
     $focus = if ($unfinished) {
         $unfinished |
-            Sort-Object -Property @{ Expression = { $null -ne $_.BytesTotal }; Descending = $true },
+            Sort-Object -Property @{ Expression = { $_.Status -eq 'Downloading' -or $_.Source -in $withButtons }; Descending = $true },
+            @{ Expression = { $null -ne $_.BytesTotal }; Descending = $true },
             @{ Expression = { if ($null -ne $_.BytesTotal) { $_.BytesTotal - $_.BytesDone } else { 0 } }; Descending = $true } |
             Select-Object -First 1
     }
@@ -102,7 +105,6 @@ function New-AgentState {
         NetMbps  = $Collector.NetMbps
         PeakMbps = $Collector.Peak
         DiskMBps = $Collector.DiskMBps
-        Buffer   = @($Collector.Buffer)
         Items    = $items
         Focus    = $focus
         Status   = $status

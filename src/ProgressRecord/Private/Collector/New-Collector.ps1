@@ -13,7 +13,6 @@ function New-Collector {
         - OwnsSession     true when New-Collector opened the session itself, so the agent
                           knows it has to close it
         - ExcludeAdapter  network adapters left out of the network speed
-        - Buffer          the last 60 network speeds in Mbps, oldest first, not rounded
         - Downloads       per running download its bytes over the last 30 seconds, for the
                           time left (Add-DownloadSample)
         - Peak            highest network speed since the start, in Mbps
@@ -61,7 +60,6 @@ function New-Collector {
         Session        = $session
         OwnsSession    = $ownsSession
         ExcludeAdapter = $ExcludeAdapter
-        Buffer         = [System.Collections.Generic.Queue[double]]::new()
         Downloads      = @{}
         Peak           = 0.0
         NetMbps        = 0.0
