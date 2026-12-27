@@ -4,7 +4,7 @@
 
 ProgressRecord is a PowerShell automation tool for Windows that tracks downloads and installs, runs automations like auto-shutdown, and shows live progress on a physical status touch display.
 
-> **Status:** in development. The project structure, tests and CI are set up. The module is being built step by step. The agent already follows BITS downloads on this PC and shows them on the virtual display, with pause, resume and cancel and a dry run mode. It also follows the other PCs from the config, and the display shows an overview of all PCs with the details of one PC after a click.
+> **Status:** in development. The project structure, tests and CI are set up. The module is being built step by step. The agent already follows BITS, Steam and Windows Update downloads and shows them on the virtual display, with pause, resume and cancel for BITS and a dry run mode. It also follows BITS and Windows Update on the other PCs from the config, and the display shows an overview of all PCs with the details of one PC after a click.
 
 ## What it will do
 
@@ -57,8 +57,20 @@ Do these steps on the central PC, in PowerShell 7 (`pwsh`), from the repo folder
 
 - The first screen shows all PCs, with their status, network speed, progress and time left.
 - Click a PC for its details. Back returns to all PCs.
-- Pause, Resume and Cancel work on the download on the screen. Cancel removes the download right away, without asking first.
-- Offline means that the PC doesn't answer. Lost means that it stopped answering before its download was finished. The agent keeps trying to reach it.
+- Pause, Resume and Cancel work on the download on the screen. Cancel removes the download right away, without asking first. Only BITS downloads have these buttons.
+- Offline means that the PC doesn't answer. Lost means that it stopped answering before its download was finished. For Windows Update that only counts while it is really downloading, not while it is waiting. The agent keeps trying to reach it.
+
+### What you see per download source
+
+| Source | On which PCs | Progress | Buttons |
+|---|---|---|---|
+| BITS | All PCs | MB, percentage and time left | Pause, Resume and Cancel |
+| Steam | Only the central PC | MB on the disk, percentage and time left | None, use Steam itself |
+| Windows Update | All PCs | MB and speed | None, use the Windows settings |
+
+- Windows Update has no percentage, because Windows doesn't give the real total. All updates that download at the same time are shown as one download.
+- Windows Update can say Waiting for a few minutes between two files. It says Done after 3 minutes without new bytes, and that stays until the next update.
+- Downloads of the Microsoft Store and Office are not followed.
 
 ### Good to know
 
