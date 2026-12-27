@@ -18,7 +18,7 @@ BeforeAll {
     # What Read-ComputerSample returns
     function Get-TestSample {
         param([object[]]$Jobs = @(Get-TestJobInfo))
-        @{ NetBytes = 1000.0; DiskBytes = 1000.0; Jobs = $Jobs; Time = Get-Date; Errors = @(); Answered = $true; Broken = $false }
+        @{ NetBytes = 1000.0; DiskBytes = 1000.0; Sources = @{ Bits = @{ Data = $Jobs; Time = Get-Date } }; SourcesAnswered = $true; Errors = @(); Answered = $true; Broken = $false }
     }
 
     function Complete-TestJob {

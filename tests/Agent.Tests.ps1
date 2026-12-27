@@ -13,7 +13,7 @@ BeforeAll {
             Session        = $null
             OwnsSession    = $false
             ExcludeAdapter = @()
-            Buffer         = [System.Collections.Generic.Queue[double]]::new()
+            Downloads      = @{}
             Peak           = 0.0
             NetMbps        = 0.0
             DiskMBps       = 0.0
@@ -102,6 +102,31 @@ Describe 'New-AgentState' {
         (New-AgentState -Collector $collector -Items $items -Adapters @($adapter)).Focus.Id | Should -Be 'big'
     }
 
+    It 'puts a <_> download without buttons last, because it can stay like that for weeks' -ForEach 'Paused', 'Waiting' {
+        $game = Get-TestAdapter -Name 'Game'
+        $game.Supports = @()
+        $items = @(
+            Get-TestItem -Id 'game' -Source 'Game' -Status $_ -Done 0 -Total 90000
+            Get-TestItem -Id 'job1' -Total $null
+        )
+        (New-AgentState -Collector $collector -Items $items -Adapters @($game, $adapter)).Focus.Id | Should -Be 'job1'
+        (New-AgentState -Collector $collector -Items $items[0] -Adapters @($game, $adapter)).Focus.Id | Should -Be 'game'
+    }
+
+    It 'keeps a paused download with buttons on the screen next to a smaller one that runs' {
+        $items = @(Get-TestItem -Id 'paused' -Status Paused -Total 90000; Get-TestItem -Id 'small')
+        (New-AgentState -Collector $collector -Items $items -Adapters @($adapter)).Focus.Id | Should -Be 'paused'
+    }
+
+    It 'shows a running download without buttons when it has the most left' {
+        $game = Get-TestAdapter -Name 'Game'
+        $game.Supports = @()
+        $items = @(Get-TestItem -Id 'game' -Source 'Game' -Total 90000; Get-TestItem -Id 'job1')
+        $state = New-AgentState -Collector $collector -Items $items -Adapters @($game, $adapter)
+        $state.Focus.Id | Should -Be 'game'
+        @($state.Actions) | Should -HaveCount 0
+    }
+
     It 'prefers an unfinished download over a finished one' {
         $items = @(Get-TestItem -Id 'done' -Status Done -Done 1000; Get-TestItem -Id 'paused' -Status Paused)
         (New-AgentState -Collector $collector -Items $items -Adapters @($adapter)).Focus.Id | Should -Be 'paused'
@@ -115,6 +140,54 @@ Describe 'New-AgentState' {
         @($state.Actions) | Should -HaveCount 0
     }
 
+    It 'shows the download that finished last when everything is finished' {
+        $steam = Get-TestItem -Id 'game' -Source 'Steam' -Status Done -Done 1000
+        $busy = Get-TestItem -Id 'update' -Source 'WindowsUpdate' -Total $null
+        $ready = Get-TestItem -Id 'update' -Source 'WindowsUpdate' -Status Done -Total $null
+        $rounds = @(
+            @{ Items = @($steam); Expected = 'game' }
+            @{ Items = @($steam, $busy); Expected = 'update' }
+            @{ Items = @($steam, $ready); Expected = 'update' }
+            @{ Items = @($steam, $ready); Expected = 'update' }
+            # The same game downloads once more and finishes last now
+            @{ Items = @((Get-TestItem -Id 'game' -Source 'Steam'), $ready); Expected = 'game' }
+            @{ Items = @($steam, $ready); Expected = 'game' }
+            # Steam can't be read for one round
+            @{ Items = @($ready); Expected = 'update' }
+            @{ Items = @($steam, $ready); Expected = 'game' }
+        )
+        foreach ($round in $rounds) {
+            (New-AgentState -Collector $collector -Items $round.Items -Adapters @($adapter)).Focus.Id | Should -Be $round.Expected
+        }
+        $collector.Finished | Should -Be @('Steam|game', 'WindowsUpdate|update')
+    }
+
+    It 'does not go back to an older download when that one was gone for a moment' {
+        $steam = Get-TestItem -Id 'game' -Source 'Steam' -Status Done -Done 1000
+        $ready = Get-TestItem -Id 'update' -Source 'WindowsUpdate' -Status Done -Total $null
+        foreach ($items in @($steam), @($steam, $ready), @($ready), @($steam, $ready)) {
+            $state = New-AgentState -Collector $collector -Items $items -Adapters @($adapter)
+        }
+        $state.Focus.Id | Should -Be 'update'
+    }
+
+    It 'never forgets a finished download that is still there, also with more than 50' {
+        $items = @(foreach ($i in 1..60) { Get-TestItem -Id "job$i" -Status Done -Done 1000 })
+        $first = (New-AgentState -Collector $collector -Items $items -Adapters @($adapter)).Focus.Id
+        foreach ($i in 1..3) {
+            (New-AgentState -Collector $collector -Items $items -Adapters @($adapter)).Focus.Id | Should -Be $first
+        }
+    }
+
+    It 'does not remember finished downloads forever' {
+        foreach ($i in 1..60) {
+            $null = New-AgentState -Collector $collector -Items (Get-TestItem -Id "job$i" -Status Done -Done 1000) -Adapters @($adapter)
+        }
+        # The one that is there, and the last 50 that are gone
+        $collector.Finished | Should -HaveCount 51
+        $collector.Finished[0] | Should -Be 'Fake|job60'
+    }
+
     It 'offers Resume instead of Pause for a paused download' {
         $state = New-AgentState -Collector $collector -Items @(Get-TestItem -Status Paused) -Adapters @($adapter)
         $state.Actions | Should -Be @('Resume', 'Cancel')
@@ -126,16 +199,62 @@ Describe 'New-AgentState' {
         $state.Actions | Should -Be @('Cancel')
     }
 
-    It 'works out the time left from the collector' {
-        foreach ($i in 1..5) { $collector.Buffer.Enqueue(8) }  # 8 Mbps is 1 000 000 bytes per second
-        $state = New-AgentState -Collector $collector -Items @(Get-TestItem -Done 0 -Total 3000000) -Adapters @($adapter)
-        $state.TimeLeft | Should -Be ([timespan]::FromSeconds(3))
-    }
+    Context 'time left' {
+        BeforeAll {
+            # One state per second. Each round is a list of items
+            function Get-LastState {
+                param([object[]]$Rounds)
+                $start = [datetime]'2026-12-25T12:00:00'
+                for ($i = 0; $i -lt $Rounds.Count; $i++) {
+                    $state = New-AgentState -Collector $collector -Items @($Rounds[$i]) -Adapters @($adapter) -Time $start.AddSeconds($i)
+                }
+                $state
+            }
+        }
 
-    It 'also works out the time left of a download of 100 GB' {
-        foreach ($i in 1..5) { $collector.Buffer.Enqueue(800) }  # 100 000 000 bytes per second
-        $state = New-AgentState -Collector $collector -Items @(Get-TestItem -Done 0 -Total 100000000000) -Adapters @($adapter)
-        $state.TimeLeft | Should -Be ([timespan]::FromSeconds(1000))
+        It 'uses the speed of the download itself, not that of the PC' {
+            $collector.NetMbps = 800
+            $state = Get-LastState -Rounds @(
+                (Get-TestItem -Done 0 -Total 4000000), (Get-TestItem -Done 1000000 -Total 4000000)
+            )
+            $state.TimeLeft | Should -Be ([timespan]::FromSeconds(3))
+        }
+
+        It 'does not change when something else on the PC downloads too' {
+            $rounds = foreach ($i in 0..5) {
+                , @((Get-TestItem -Id 'big' -Done ($i * 100) -Total 5000), (Get-TestItem -Id 'other' -Done ($i * 900) -Total 5000))
+            }
+            $state = Get-LastState -Rounds $rounds
+            $state.Focus.Id | Should -Be 'big'
+            $state.TimeLeft | Should -Be ([timespan]::FromSeconds(45))
+        }
+
+        It 'also works for a download of 100 GB' {
+            $state = Get-LastState -Rounds @(
+                (Get-TestItem -Done 0 -Total 100000000000), (Get-TestItem -Done 100000000 -Total 100000000000)
+            )
+            $state.TimeLeft | Should -Be ([timespan]::FromSeconds(999))
+        }
+
+        It 'is unknown in the first round and after a pause, until there are two reads again' {
+            $rounds = @(
+                (Get-TestItem -Done 100), (Get-TestItem -Done 200)
+                (Get-TestItem -Done 200 -Status Paused), (Get-TestItem -Done 200)
+            )
+            (Get-LastState -Rounds $rounds[0..0]).TimeLeft | Should -BeNullOrEmpty
+            $collector.Downloads.Clear()
+            (Get-LastState -Rounds $rounds[0..1]).TimeLeft | Should -Be ([timespan]::FromSeconds(8))
+            $collector.Downloads.Clear()
+            (Get-LastState -Rounds $rounds[0..2]).TimeLeft | Should -BeNullOrEmpty
+            $collector.Downloads.Clear()
+            (Get-LastState -Rounds $rounds).TimeLeft | Should -BeNullOrEmpty
+        }
+
+        It 'uses the time left of the source when it gives one' {
+            $item = Get-TestItem
+            $item.TimeLeft = [timespan]::FromSeconds(77)
+            (Get-LastState -Rounds @($item, $item)).TimeLeft | Should -Be ([timespan]::FromSeconds(77))
+        }
     }
 }
 
@@ -324,6 +443,8 @@ Describe 'Start-ProgressRecord' {
         Mock New-Collector { Get-TestCollector }
         Mock Update-Collector { }
         Mock New-BitsAdapter { Get-TestAdapter -Name 'Bits' }
+        Mock New-SteamAdapter { Get-TestAdapter -Name 'Steam' }
+        Mock New-WindowsUpdateAdapter { Get-TestAdapter -Name 'WindowsUpdate' }
         Mock New-ConsoleDisplay { $script:display }
         Mock Start-VirtualDisplay { $script:display }
         Mock Start-Sleep { }
@@ -383,7 +504,12 @@ Describe 'Start-ProgressRecord' {
     It 'skips an adapter that breaks the contract' {
         Mock New-BitsAdapter { @{ Name = 'Bad' } }
         Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1 -WarningAction SilentlyContinue
-        Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw | Should -Match 'Adapters= '
+        Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw | Should -Match 'Adapters=Steam,WindowsUpdate '
+    }
+
+    It 'follows BITS, Steam and Windows Update on this PC' {
+        Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1
+        Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw | Should -Match 'Adapters=Bits,Steam,WindowsUpdate '
     }
 
     It 'opens the virtual display by default and the console display on request' {
@@ -412,6 +538,20 @@ Describe 'Start-ProgressRecord' {
         Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1
         Get-ChildItem -Path $configFolder -Filter *.log | Get-Content -Raw | Should -Match 'Agent stopped'
         $script:ProgressRecordLogFolder | Should -Be $before
+    }
+
+    It 'closes an adapter that has something open, also when the start fails (<Name>)' -ForEach @(
+        @{ Name = 'normal stop'; Fails = $false }
+        @{ Name = 'start fails'; Fails = $true }
+    ) {
+        $script:adapterClosed = 0
+        Mock New-WindowsUpdateAdapter { $a = Get-TestAdapter -Name 'WindowsUpdate'; $a.Close = { $script:adapterClosed++ }; $a }
+        if ($Fails) {
+            Mock Start-VirtualDisplay { throw 'no window' }
+            { Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1 } | Should -Throw '*no window*'
+        }
+        else { Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1 }
+        $script:adapterClosed | Should -Be 1
     }
 
     It 'closes the CIM session when the start fails after the collector' {

@@ -35,6 +35,22 @@ Describe 'Test-AdapterContract' {
         }
     }
 
+    Context 'Close' {
+        It 'accepts an adapter with a script block for Close' {
+            $adapter = Get-ValidAdapter
+            $adapter.Close = { }
+            Test-AdapterContract -Adapter $adapter | Should -BeTrue
+        }
+
+        It 'refuses Close that is not a script block' {
+            $adapter = Get-ValidAdapter
+            $adapter.Close = 'Dispose'
+            Test-AdapterContract -Adapter $adapter -WarningVariable warnings -WarningAction SilentlyContinue |
+                Should -BeFalse
+            $warnings -join "`n" | Should -Match 'Close must be a script block'
+        }
+    }
+
     Context 'invalid adapters' {
         It 'refuses something that is not a hashtable' {
             Test-AdapterContract -Adapter 'Bits' -WarningAction SilentlyContinue | Should -BeFalse

@@ -8,7 +8,9 @@ function Update-ComputerStatus {
         - offline  no connection or no answer
         - lost     the PC stopped answering while its last answer showed an unfinished
                    download. It stays lost until the PC answers again, because only then
-                   it is known what happened to the download
+                   it is known what happened to the download. For a source without buttons
+                   only a download that runs counts: Windows Update waits for minutes
+                   after its last file, and then the PC is often restarted
 
         A PC starts as offline, until its first answer.
 
@@ -55,7 +57,10 @@ function Update-ComputerStatus {
     }
 
     if ($before -eq 'online') {
-        $unfinished = @($Target.Items | Where-Object { $_.Status -in 'Downloading', 'Waiting', 'Paused' })
+        $withButtons = @($Target.Adapters | Where-Object { @($_.Supports).Count -gt 0 } | ForEach-Object { $_.Name })
+        $unfinished = @($Target.Items | Where-Object {
+                $_.Status -eq 'Downloading' -or ($_.Status -in 'Waiting', 'Paused' -and $_.Source -in $withButtons)
+            })
         $Target.Status = if ($unfinished) { 'lost' } else { 'offline' }
         $message = if ($unfinished) { "Lost during a download: $Reason" } else { "Offline: $Reason" }
         Write-ProgressRecordLog -Level Warning -Source $source -Message $message

@@ -17,9 +17,10 @@ BeforeAll {
 
     # What Read-ComputerSample returns
     function Get-TestSample {
-        param([double]$NetBytes = 12500000, [object]$Jobs = @(), [string[]]$Errors = @())
+        param([double]$NetBytes = 12500000, [object]$Jobs = @(), [string[]]$Errors = @(), [datetime]$Time = (Get-Date))
         @{
-            NetBytes = $NetBytes; DiskBytes = 1MB; Jobs = $Jobs; Time = Get-Date; Errors = $Errors
+            NetBytes = $NetBytes; DiskBytes = 1MB; Errors = $Errors
+            Sources = @{ Bits = @{ Data = $Jobs; Time = $Time } }; SourcesAnswered = $true
             Answered = $true; Broken = $false
         }
     }
@@ -30,6 +31,12 @@ BeforeAll {
             JobId = $Id; DisplayName = 'PR-test'; FileName = 'a.dat'; State = 'Transferring'
             BytesTransferred = $Bytes; BytesTotal = 1000; Owner = 'tester'
         }
+    }
+
+    # What Get-DeliveryOptimizationInfo returns
+    function Get-TestUpdateInfo {
+        param([long]$Bytes = 100)
+        [pscustomobject]@{ Files = @([pscustomobject]@{ FileId = 'a'; Status = 'Downloading'; Size = 5000; Downloaded = $Bytes }) }
     }
 
     # The background work of a PC is ready, with this answer (or error)
@@ -43,7 +50,8 @@ BeforeAll {
     # What Read-ComputerSample returns when nothing could be read
     function Get-FailedSample {
         $sample = Get-TestSample -Errors 'network speed: x', 'disk speed: x', 'BITS: x'
-        $sample.Jobs = $null
+        $sample.Sources = @{}
+        $sample.SourcesAnswered = $false
         $sample.Answered = $false
         $sample.Broken = $true
         $sample
@@ -92,7 +100,7 @@ Describe 'Poller' {
             $poller = New-ComputerPoller -Computers @(Get-TestComputer -Name 'PC-A', 'PC-B')
             Add-CollectorSample -Collector $poller.Targets[0].Collector -NetBytes 12500000 -DiskBytes 0
             $poller.Targets[1].Collector.NetMbps | Should -Be 0
-            $poller.Targets[0].Latest.Jobs = @(Get-TestJobInfo); $poller.Targets[0].Latest.Time = Get-Date
+            $poller.Targets[0].Latest.Bits.Data = @(Get-TestJobInfo); $poller.Targets[0].Latest.Bits.Time = Get-Date
             @(& $poller.Targets[0].Adapters[0].GetProgress) | Should -HaveCount 1
             @(& $poller.Targets[1].Adapters[0].GetProgress) | Should -HaveCount 0
         }
@@ -148,6 +156,7 @@ Describe 'Poller' {
             Invoke-PollerRound -Poller $poller
             $a.Job.Command | Should -Be 'Read-ComputerSample'
             $a.Job.Parameters.PSSession | Should -Be 'pss'
+            $a.Job.Parameters.Sources.Name | Should -Be @('Bits', 'WindowsUpdate')
             $b.Job.Command | Should -Be 'Open-ComputerSession'
         }
 
@@ -164,14 +173,13 @@ Describe 'Poller' {
             foreach ($t in $a, $b) { Complete-TestJob -Target $t -Answer $connected }
             Invoke-PollerRound -Poller $poller
             Complete-TestJob -Target $b -Answer (Get-TestSample -Jobs @(Get-TestJobInfo -Bytes 400))
-            Invoke-PollerRound -Poller $poller -DryRun
+            Invoke-PollerRound -Poller $poller
             $a.State | Should -BeNullOrEmpty
             $b.State.NetMbps | Should -Be 100
             $b.State.DiskMBps | Should -Be 1
             $b.State.Focus.BytesDone | Should -Be 400
             $b.State.Status | Should -Be 'downloading'
             $b.State.Actions | Should -Be @('Pause', 'Cancel')
-            $b.State.DryRun | Should -BeTrue
         }
 
         It 'waits for the interval before it reads again' {
@@ -330,7 +338,8 @@ Describe 'Poller' {
 
         It 'stays online and connects again when only one connection is gone' {
             $half = Get-TestSample -Errors 'BITS: session closed'
-            $half.Jobs = $null
+            $half.Sources = @{}
+            $half.SourcesAnswered = $false
             $half.Broken = $true
             Complete-TestJob -Target $a -Answer $half
             $a.NextConnect = [datetime]::MinValue
@@ -431,7 +440,7 @@ Describe 'Poller' {
 
         It 'keeps the downloads when only BITS could not be read, and logs it once' {
             $bad = Get-TestSample -Errors 'BITS: no answer'
-            $bad.Jobs = $null
+            $bad.Sources = @{}
             Update-PollerTarget -Target $target -Sample $bad
             Update-PollerTarget -Target $target -Sample $bad
             $target.State.Items | Should -HaveCount 1
@@ -443,13 +452,85 @@ Describe 'Poller' {
             $target.Status | Should -Be 'lost'
             $target.Broken | Should -BeTrue
             $target.State.Items | Should -HaveCount 1
-            $target.Collector.Buffer | Should -HaveCount 1
+            $target.Collector.NetMbps | Should -Be 100
+        }
+
+        It 'works out the time left from the answers of the PC, and never counts one answer twice' {
+            # Another id than the download from the BeforeEach
+            $start = Get-Date
+            foreach ($i in 0..2) {
+                $sample = Get-TestSample -Jobs @(Get-TestJobInfo -Id 'job2' -Bytes (100 + $i * 100)) -Time $start.AddSeconds($i * 3)
+                Update-PollerTarget -Target $target -Sample $sample
+            }
+            # 200 bytes in 6 seconds, and 700 of the 1000 bytes left
+            $target.State.TimeLeft | Should -Be ([timespan]::FromSeconds(21))
+            $bad = Get-TestSample -Errors 'BITS: no answer'
+            $bad.Sources = @{}
+            Update-PollerTarget -Target $target -Sample $bad
+            $target.State.TimeLeft | Should -Be ([timespan]::FromSeconds(21))
+            # An answer of Windows Update says nothing new about the BITS download
+            $bad.Sources = @{ WindowsUpdate = @{ Data = Get-TestUpdateInfo -Bytes 0; Time = $start.AddSeconds(12); Slow = $true } }
+            Update-PollerTarget -Target $target -Sample $bad
+            $target.State.TimeLeft | Should -Be ([timespan]::FromSeconds(21))
+        }
+
+        It 'gives each source to its own adapter' {
+            $sample = Get-TestSample -Jobs @(Get-TestJobInfo)
+            $sample.Sources.WindowsUpdate = @{ Data = Get-TestUpdateInfo -Bytes 700; Time = Get-Date }
+            Update-PollerTarget -Target $target -Sample $sample
+            $target.State.Items.Source | Should -Be @('Bits', 'WindowsUpdate')
+            $target.State.Items[1].BytesDone | Should -Be 700
+        }
+
+        It 'keeps the last download of Windows Update while there is no new answer' {
+            $sample = Get-TestSample
+            $sample.Sources.WindowsUpdate = @{ Data = Get-TestUpdateInfo -Bytes 700; Time = Get-Date }
+            Update-PollerTarget -Target $target -Sample $sample
+            Update-PollerTarget -Target $target -Sample (Get-TestSample)
+            $target.State.Items | Should -HaveCount 1
+            $target.State.Items[0].BytesDone | Should -Be 700
+            Get-TestLog | Should -Not -Match 'Could not read'
+        }
+
+        It 'logs each source that fails, also when another one failed already' {
+            Update-PollerTarget -Target $target -Sample (Get-TestSample -Errors 'Windows Update: service is off')
+            Update-PollerTarget -Target $target -Sample (Get-TestSample -Errors 'Windows Update: service is off', 'BITS: no answer')
+            Update-PollerTarget -Target $target -Sample (Get-TestSample -Errors 'Windows Update: service is off')
+            $log = Get-TestLog
+            [regex]::Matches($log, 'Could not read Windows Update: service is off') | Should -HaveCount 1
+            [regex]::Matches($log, 'Could not read BITS: no answer') | Should -HaveCount 1
+            $log | Should -Match 'Reading works again: BITS'
+            $log | Should -Not -Match 'works again: Windows Update'
+            Update-PollerTarget -Target $target -Sample (Get-TestSample)
+            Get-TestLog | Should -Match 'Reading works again: Windows Update'
+        }
+
+        It 'only says that a source works again after a real answer' {
+            Update-PollerTarget -Target $target -Sample (Get-TestSample -Errors 'Windows Update: service is off')
+            # The PC was connected again, the first read there is still running
+            $pending = Get-TestSample
+            $pending.Pending = @('Windows Update')
+            Update-PollerTarget -Target $target -Sample $pending
+            Update-PollerTarget -Target $target -Sample (Get-TestSample -Errors 'Windows Update: service is off')
+            $log = Get-TestLog
+            $log | Should -Not -Match 'works again'
+            [regex]::Matches($log, 'Could not read Windows Update') | Should -HaveCount 1
+            Update-PollerTarget -Target $target -Sample (Get-TestSample)
+            Get-TestLog | Should -Match 'Reading works again: Windows Update'
+        }
+
+        It 'logs nothing for a source that is only not ready yet' {
+            $pending = Get-TestSample
+            $pending.Pending = @('Windows Update')
+            Update-PollerTarget -Target $target -Sample $pending
+            Update-PollerTarget -Target $target -Sample (Get-TestSample)
+            Get-TestLog | Should -Not -Match 'Could not read|works again'
         }
 
         It 'logs when reading works again' {
             Update-PollerTarget -Target $target -Sample (Get-TestSample -Errors 'disk speed: x')
             Update-PollerTarget -Target $target -Sample (Get-TestSample)
-            Get-TestLog | Should -Match 'Reading works again'
+            Get-TestLog | Should -Match 'Reading works again: disk speed'
         }
 
         It 'logs once why a PC that is not online yet can not be read' {
@@ -560,34 +641,67 @@ Describe 'Read-ComputerSample' {
     BeforeEach {
         Mock Get-NetworkBytesPerSecond { 500 }
         Mock Get-DiskWriteBytesPerSecond { 700 }
+        $sources = @(
+            @{ Name = 'Bits'; Title = 'BITS'; Code = 'read bits'; Slow = $false }
+            @{ Name = 'WindowsUpdate'; Title = 'Windows Update'; Code = 'read updates'; Slow = $true }
+        )
+        $connection = @{ CimSession = 'cim'; PSSession = 'pss'; Sources = $sources }
+        # The slow read is the only one with arguments
         Mock Invoke-Command { Get-TestJobInfo } -RemoveParameterType Session
+        $script:background = [pscustomobject]@{ Ready = $true; Data = 'files'; Error = '' }
+        Mock Invoke-Command { $script:background } -RemoveParameterType Session -ParameterFilter { $ArgumentList }
     }
 
-    It 'returns the speeds and the jobs' {
-        $sample = Read-ComputerSample -CimSession 'cim' -PSSession 'pss'
+    It 'returns the speeds and the sources' {
+        $sample = Read-ComputerSample @connection
         $sample.NetBytes | Should -Be 500
         $sample.DiskBytes | Should -Be 700
-        $sample.Jobs | Should -HaveCount 1
-        $sample.Time | Should -BeOfType [datetime]
+        $sample.Sources.Bits.Data | Should -HaveCount 1
+        $sample.Sources.Bits.Time | Should -BeOfType [datetime]
+        $sample.Sources.WindowsUpdate.Data | Should -Be 'files'
+        $sample.Sources.Bits.Slow | Should -BeFalse
+        $sample.Sources.WindowsUpdate.Slow | Should -BeTrue
         $sample.Errors | Should -HaveCount 0
+        $sample.Pending | Should -HaveCount 0
+        Should -Invoke Invoke-Command -Times 1 -Exactly -ParameterFilter { $ArgumentList -and $ArgumentList[0] -eq 'WindowsUpdate' -and $ArgumentList[1] -eq 'read updates' }
     }
 
-    It 'still returns the jobs when a speed fails' {
+    It 'still returns the downloads when a speed fails' {
         Mock Get-NetworkBytesPerSecond { throw 'no counter' }
-        $sample = Read-ComputerSample -CimSession 'cim' -PSSession 'pss'
+        $sample = Read-ComputerSample @connection
         $sample.NetBytes | Should -Be 0
-        $sample.Jobs | Should -HaveCount 1
+        $sample.Sources.Bits.Data | Should -HaveCount 1
         $sample.Errors | Should -Be 'network speed: no counter'
     }
 
     It 'tells a PC without jobs apart from BITS that failed' {
         Mock Invoke-Command { } -RemoveParameterType Session
-        $none = Read-ComputerSample -CimSession 'cim' -PSSession 'pss'
-        $null -eq $none.Jobs | Should -BeFalse
+        $none = Read-ComputerSample @connection
+        $none.Sources.Keys | Should -Contain 'Bits'
+        $none.Sources.Bits.Data | Should -HaveCount 0
         Mock Invoke-Command { throw 'no answer' } -RemoveParameterType Session
-        $failed = Read-ComputerSample -CimSession 'cim' -PSSession 'pss'
-        $null -eq $failed.Jobs | Should -BeTrue
+        $failed = Read-ComputerSample @connection
+        $failed.Sources.Keys | Should -Be 'WindowsUpdate'
         $failed.Errors | Should -Be 'BITS: no answer'
+    }
+
+    It 'is not an error when the slow read is not ready yet' {
+        $script:background = [pscustomobject]@{ Ready = $false; Data = $null; Error = '' }
+        $sample = Read-ComputerSample @connection
+        $sample.Sources.Keys | Should -Be 'Bits'
+        $sample.Errors | Should -HaveCount 0
+        $sample.Pending | Should -Be 'Windows Update'
+    }
+
+    It 'passes on why the slow read failed, and still counts as answered' {
+        $script:background = [pscustomobject]@{ Ready = $false; Data = $null; Error = 'service is off' }
+        Mock Get-NetworkBytesPerSecond { throw 'x' }
+        Mock Get-DiskWriteBytesPerSecond { throw 'x' }
+        Mock Invoke-Command { throw 'no answer' } -RemoveParameterType Session
+        $sample = Read-ComputerSample @connection
+        $sample.Errors | Should -Contain 'Windows Update: service is off'
+        $sample.SourcesAnswered | Should -BeTrue
+        $sample.Answered | Should -BeTrue
     }
 
     It 'is <Expected> when <What>' -ForEach @(
@@ -601,10 +715,80 @@ Describe 'Read-ComputerSample' {
             Mock Get-NetworkBytesPerSecond { throw 'x' }
             Mock Get-DiskWriteBytesPerSecond { throw 'x' }
         }
-        if (-not $Jobs) { Mock Invoke-Command { throw 'x' } -RemoveParameterType Session }
-        $sample = Read-ComputerSample -CimSession 'cim' -PSSession ([pscustomobject]@{ State = $State })
+        if (-not $Jobs) {
+            Mock Invoke-Command { throw 'x' } -RemoveParameterType Session
+            if ($State -ne 'Opened') { Mock Invoke-Command { throw 'x' } -RemoveParameterType Session -ParameterFilter { $ArgumentList } }
+        }
+        $connection.PSSession = [pscustomobject]@{ State = $State }
+        $sample = Read-ComputerSample @connection
         $words = @(if ($sample.Answered) { 'answered' }; if ($sample.Broken) { 'broken' }) -join ', '
         $words | Should -Be $Expected
+    }
+}
+
+Describe 'Get-BackgroundAnswer' {
+    BeforeEach {
+        $name = [string][guid]::NewGuid()
+        # Asks again until the answer is there, like the reads of the poller do
+        function Wait-TestAnswer {
+            param([string]$Code, [scriptblock]$Until = { $answer.Ready })
+            $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+            do {
+                Start-Sleep -Milliseconds 20
+                $answer = Get-BackgroundAnswer -Name $name -Code $Code
+            } until ((& $Until) -or $stopwatch.Elapsed.TotalSeconds -gt 20)
+            $answer
+        }
+    }
+    AfterEach {
+        $all = Get-Variable -Name ProgressRecordBackground -Scope Global -ValueOnly
+        $all[$name].Shell.Dispose()
+        $all[$name].Runspace.Dispose()
+        $all.Remove($name)
+    }
+
+    It 'starts with no answer and gives it in a later call' {
+        $first = Get-BackgroundAnswer -Name $name -Code "'the answer'"
+        $first.Ready | Should -BeFalse
+        $first.Error | Should -BeNullOrEmpty
+        (Wait-TestAnswer -Code "'the answer'").Data | Should -Be 'the answer'
+    }
+
+    It 'does not wait for a slow read and never starts it twice' {
+        $slow = '$global:count++; Start-Sleep -Seconds 1; $global:count'
+        $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+        foreach ($i in 1..5) { (Get-BackgroundAnswer -Name $name -Code $slow).Ready | Should -BeFalse }
+        $stopwatch.ElapsedMilliseconds | Should -BeLessThan 900
+        (Wait-TestAnswer -Code $slow).Data | Should -Be 1
+    }
+
+    It 'keeps the error until a read works again' {
+        $bad = 'Get-CommandThatIsMissing'
+        $answer = Wait-TestAnswer -Code $bad -Until { $answer.Error }
+        $answer.Ready | Should -BeFalse
+        $answer.Error | Should -Match 'Get-CommandThatIsMissing'
+        (Get-BackgroundAnswer -Name $name -Code '1').Error | Should -Match 'Get-CommandThatIsMissing'
+        (Wait-TestAnswer -Code '1').Error | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Get-DownloadSource' {
+    It 'has everything a source for the other PCs needs' {
+        $sources = @(Get-DownloadSource)
+        $sources.Name | Should -Be @('Bits', 'Steam', 'WindowsUpdate')
+        foreach ($source in $sources | Where-Object { $_.Remote }) {
+            $source.Title | Should -Not -BeNullOrEmpty
+            { [scriptblock]::Create($source.Code) } | Should -Not -Throw
+            $adapter = & $source.Remote @{ Data = $null; Time = $null } ([System.Collections.Generic.Queue[object]]::new()) $pc
+            $adapter.Name | Should -Be $source.Name
+            $adapter.Computer | Should -Be $pc
+            Test-AdapterContract -Adapter $adapter | Should -BeTrue
+            & $adapter.GetProgress | Should -BeNullOrEmpty
+        }
+    }
+
+    It 'follows Steam only on this PC' {
+        (Get-DownloadSource | Where-Object Name -EQ 'Steam').Remote | Should -BeNullOrEmpty
     }
 }
 
@@ -618,7 +802,7 @@ Describe 'The real pool' {
     }
     AfterAll { $pool.Dispose() }
 
-    It 'knows <_>' -ForEach 'Open-ComputerSession', 'Close-ComputerSession', 'Read-ComputerSample', 'Get-NetworkBytesPerSecond', 'Get-DiskWriteBytesPerSecond', 'Get-BitsJobInfo', 'Invoke-ComputerAction', 'Invoke-BitsJobAction', 'Get-CimInstance' {
+    It 'knows <_>' -ForEach 'Open-ComputerSession', 'Close-ComputerSession', 'Read-ComputerSample', 'Get-NetworkBytesPerSecond', 'Get-DiskWriteBytesPerSecond', 'Get-BackgroundAnswer', 'Get-DeliveryOptimizationInfo', 'Invoke-ComputerAction', 'Invoke-BitsJobAction', 'Get-CimInstance' {
         $job = Start-PollerJob -Pool $pool -Command 'Get-Command' -Parameters @{ Name = $_; ErrorAction = 'Stop' }
         Wait-TestJob -Job $job
         (Receive-PollerJob -Job $job).Name | Should -Be $_

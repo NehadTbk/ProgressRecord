@@ -80,7 +80,7 @@ function Invoke-AgentRound {
 
     # Without a state this PC shows as offline, without buttons
     $state = Invoke-Safely -Source 'Agent' -ScriptBlock {
-        New-AgentState -Collector $Collector -Items @($items) -Adapters $Adapters -DryRun:$DryRun
+        New-AgentState -Collector $Collector -Items @($items) -Adapters $Adapters
     }
     $computers = @(
         @{ Name = $Computer.Name; Group = $Computer.Group; State = $state; Adapters = $Adapters }

@@ -7,24 +7,26 @@ function New-AgentState {
         The state is what the displays show and what the rules read (M5). It holds:
 
         - Time       when the round ran
-        - NetMbps, PeakMbps, DiskMBps, Buffer
+        - NetMbps, PeakMbps, DiskMBps
                      from the collector
         - Items      every progress item of every adapter
         - Focus      the download the display shows and the buttons act on
         - Status     idle, waiting, downloading, paused, done or failed (from Focus).
                      Another PC can also be offline or lost (Update-ComputerStatus)
-        - TimeLeft   time left of Focus, or $null
+        - TimeLeft   time left of Focus, from the speed of that download itself, or $null
         - Actions    the buttons that make sense now: what the focus adapter supports
                      and what fits the status (no Pause on a paused download)
-        - DryRun     true when actions are only logged
 
         The focus download is the unfinished one with the most bytes left. A download
-        with an unknown size comes after the ones with a known size. When nothing is
-        unfinished, a failed download comes before a finished one, so an error stays
-        visible.
+        with an unknown size comes after the ones with a known size. A paused or waiting
+        download that has no buttons comes last: a game that stays paused in Steam for weeks
+        would otherwise hide a download that runs. When nothing is unfinished, a failed
+        download comes before a finished one, so an error stays visible. Of the finished ones
+        the last one that finished is shown.
 
     .PARAMETER Collector
-        The collector, updated for this round.
+        The collector, updated for this round. Its Downloads get the bytes of this round, and
+        its Finished the downloads that are done.
 
     .PARAMETER Items
         The progress items of every adapter.
@@ -32,8 +34,9 @@ function New-AgentState {
     .PARAMETER Adapters
         The adapters, used to look up what the focus download supports.
 
-    .PARAMETER DryRun
-        Whether the agent runs in dry run mode.
+    .PARAMETER Time
+        When the downloads were read. For another PC that is the time of its last answer,
+        so the same answer doesn't count twice in the speed of a download.
 
     .EXAMPLE
         $state = New-AgentState -Collector $collector -Items $items -Adapters $adapters
@@ -52,20 +55,38 @@ function New-AgentState {
         [AllowEmptyCollection()]
         [object[]]$Adapters = @(),
 
-        [switch]$DryRun
+        [datetime]$Time = (Get-Date)
     )
 
     $items = @($Items | Where-Object { $null -ne $_ })
+    # Every download, not only the focus: another one that becomes the focus then has its time left right away
+    Add-DownloadSample -Downloads $Collector.Downloads -Items $items -Time $Time
 
+    $withButtons = @($Adapters | Where-Object { @($_.Supports).Count -gt 0 } | ForEach-Object { $_.Name })
     $unfinished = @($items | Where-Object { $_.Status -in 'Downloading', 'Waiting', 'Paused' })
+    # The last one that finished comes first. Kept every round, also while another download runs.
+    # One that is missing keeps its place: when a source can't be read for a moment, its old
+    # download would otherwise count as the last one. Of those the last 50 are kept
+    $done = @($items | Where-Object Status -EQ 'Done')
+    $doneKeys = @($done | ForEach-Object { "$($_.Source)|$($_.Id)" })
+    $busyKeys = @($items | Where-Object Status -NE 'Done' | ForEach-Object { "$($_.Source)|$($_.Id)" })
+    $gone = @($Collector.Finished | Where-Object { $_ -and $_ -notin $doneKeys -and $_ -notin $busyKeys } | Select-Object -First 50)
+    $Collector.Finished = @(
+        $doneKeys | Where-Object { $_ -notin $Collector.Finished }
+        $Collector.Finished | Where-Object { $_ -in $doneKeys -or $_ -in $gone }
+    )
+    $lastDone = $Collector.Finished | Where-Object { $_ -in $doneKeys } | Select-Object -First 1
+
     $focus = if ($unfinished) {
         $unfinished |
-            Sort-Object -Property @{ Expression = { $null -ne $_.BytesTotal }; Descending = $true },
+            Sort-Object -Property @{ Expression = { $_.Status -eq 'Downloading' -or $_.Source -in $withButtons }; Descending = $true },
+            @{ Expression = { $null -ne $_.BytesTotal }; Descending = $true },
             @{ Expression = { if ($null -ne $_.BytesTotal) { $_.BytesTotal - $_.BytesDone } else { 0 } }; Descending = $true } |
             Select-Object -First 1
     }
     else {
-        @($items | Where-Object Status -EQ 'Failed') + @($items | Where-Object Status -EQ 'Done') | Select-Object -First 1
+        @($items | Where-Object Status -EQ 'Failed') +
+        @($done | Where-Object { "$($_.Source)|$($_.Id)" -eq $lastDone }) | Select-Object -First 1
     }
 
     $status = if ($focus) { $focus.Status.ToLowerInvariant() } else { 'idle' }
@@ -76,7 +97,8 @@ function New-AgentState {
             $timeLeft = $focus.TimeLeft
         }
         elseif ($null -ne $focus.BytesTotal) {
-            $timeLeft = Get-TimeLeft -Collector $Collector -BytesLeft ([math]::Max([long]0, $focus.BytesTotal - $focus.BytesDone))
+            $samples = $Collector.Downloads["$($focus.Source)|$($focus.Id)"]
+            $timeLeft = Get-TimeLeft -Samples @($samples) -BytesLeft ([math]::Max([long]0, $focus.BytesTotal - $focus.BytesDone))
         }
     }
 
@@ -99,12 +121,10 @@ function New-AgentState {
         NetMbps  = $Collector.NetMbps
         PeakMbps = $Collector.Peak
         DiskMBps = $Collector.DiskMBps
-        Buffer   = @($Collector.Buffer)
         Items    = $items
         Focus    = $focus
         Status   = $status
         TimeLeft = $timeLeft
         Actions  = $actions
-        DryRun   = [bool]$DryRun
     }
 }

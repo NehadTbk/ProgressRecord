@@ -4,7 +4,7 @@
 
 ProgressRecord is a PowerShell automation tool for Windows that tracks downloads and installs, runs automations like auto-shutdown, and shows live progress on a physical status touch display.
 
-> **Status:** in development. The project structure, tests and CI are set up. The module is being built step by step. The agent already follows BITS downloads on this PC and shows them on the virtual display, with pause, resume and cancel and a dry run mode. It also follows the other PCs from the config, and the display shows an overview of all PCs with the details of one PC after a click.
+> **Status:** in development. The project structure, tests and CI are set up. The module is being built step by step. The agent already follows BITS, Steam and Windows Update downloads and shows them on the virtual display, with pause, resume and cancel for BITS and a dry run mode. It also follows BITS and Windows Update on the other PCs from the config, and the display shows an overview of all PCs with the details of one PC after a click.
 
 ## What it will do
 
@@ -18,6 +18,67 @@ ProgressRecord is a PowerShell automation tool for Windows that tracks downloads
 - Windows 10 or 11
 - PowerShell 7.4 or newer
 - Pester 5 or newer and PSScriptAnalyzer, for development
+
+## How to use it
+
+Do these steps on the central PC, in PowerShell 7 (`pwsh`), from the repo folder.
+
+1. Downloaded the project as a zip? Unblock the files once, otherwise Windows can refuse to run them:
+
+   ```powershell
+   Get-ChildItem -Recurse | Unblock-File
+   ```
+
+2. Make your own config from the example:
+
+   ```powershell
+   Copy-Item .\config\settings.example.json .\config\settings.json
+   ```
+
+3. Open `config\settings.json` and change `Computers`. Keep the entry with `"IsCentral": true`, that is this PC. To follow only this PC, remove the `PR-VM01` entry and the comma before it. To follow another PC, see [Prepare another PC](#prepare-another-pc).
+4. Start the agent:
+
+   ```powershell
+   Import-Module .\src\ProgressRecord\ProgressRecord.psd1
+   Start-ProgressRecord -ConfigPath .\config\settings.json
+   ```
+
+   The example config has `DryRun` on. Everything is shown, but the buttons only write to the log what they would do, and the window shows DRY RUN. To make the buttons work, set `DryRun` to `false` in the config, or add `-DryRun:$false` to the command.
+5. No download running? Start a test download of 1 GB in a second PowerShell window, and remove it again when you are done:
+
+   ```powershell
+   .\tools\Start-TestDownload.ps1
+   .\tools\Start-TestDownload.ps1 -Remove
+   ```
+
+6. Stop the agent by closing the window or with Ctrl+C.
+
+### The window
+
+- The first screen shows all PCs, with their status, network speed, progress and time left.
+- Click a PC for its details. Back returns to all PCs.
+- Pause, Resume and Cancel work on the download on the screen. Cancel removes the download right away, without asking first. Only BITS downloads have these buttons.
+- Offline means that the PC doesn't answer. Lost means that it stopped answering before its download was finished. For Windows Update that only counts while it is really downloading, not while it is waiting. The agent keeps trying to reach it.
+
+### What you see per download source
+
+| Source | On which PCs | Progress | Buttons |
+|---|---|---|---|
+| BITS | All PCs | MB, percentage and time left | Pause, Resume and Cancel |
+| Steam | Only the central PC | MB on the disk, percentage and time left | None, use Steam itself |
+| Windows Update | All PCs | MB and speed | None, use the Windows settings |
+
+- Windows Update has no percentage, because Windows doesn't give the real total. All updates that download at the same time are shown as one download.
+- Windows Update can say Waiting for a few minutes between two files. It says Done after 3 minutes without new bytes and without unfinished files, and that stays until the next update. An update that is paused halfway can keep saying Waiting.
+- Downloads of the Microsoft Store and Office are not followed.
+
+### Good to know
+
+- Restart the agent after a change in the config. With a mistake in the config, the agent says what is wrong and uses the last valid config. If there is none, it doesn't start.
+- The log is in `%LOCALAPPDATA%\ProgressRecord\logs`, one file per day. Look there first when something doesn't work.
+- Without administrator rights you only see your own downloads on this PC. Start PowerShell as administrator to see those of all users.
+- The rules in the config, like `ShutdownWhenDone`, are checked but don't do anything yet.
+- `Get-Help Start-ProgressRecord -Full` shows all options.
 
 ## Project structure
 

@@ -13,6 +13,8 @@ function Test-AdapterContract {
         - Pause, Resume, Cancel
                        a script block for every action listed in Supports, and none for
                        actions that are not listed
+        - Close        optional, a script block for an adapter that has something open. The
+                       agent calls it when it stops
 
         Returns $true when the adapter is valid and $false when it is not. Every problem
         is written as a warning, so a broken adapter can be skipped without stopping
@@ -80,6 +82,10 @@ function Test-AdapterContract {
         elseif (-not $listed -and $present) {
             $problems.Add("$action has a script block but is not listed in Supports")
         }
+    }
+
+    if ($Adapter.Contains('Close') -and $Adapter['Close'] -isnot [scriptblock]) {
+        $problems.Add('Close must be a script block')
     }
 
     foreach ($problem in $problems) {

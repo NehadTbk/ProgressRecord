@@ -17,7 +17,7 @@ function New-BitsAdapter {
         Each adapter keeps its own memory of the last poll, used to work out the speed.
 
     .PARAMETER Latest
-        For another PC: a hashtable with Jobs (what Get-BitsJobInfo returned there) and
+        For another PC: a hashtable with Data (what Get-BitsJobInfo returned there) and
         Time (when they were read). The adapter then works with these jobs instead of
         reading BITS on this PC, and only reads progress unless ActionQueue is given.
 
@@ -55,6 +55,7 @@ function New-BitsAdapter {
     }
 
     $history = @{}
+    $last = @{ Time = $null; Items = @() }
     $readJobs = ${function:Get-BitsJobInfo}
     $convert = ${function:ConvertTo-BitsProgressItem}
     $act = ${function:Invoke-BitsJobAction}
@@ -66,15 +67,18 @@ function New-BitsAdapter {
         Name        = 'Bits'
         Supports    = @('Pause', 'Resume', 'Cancel')
         GetProgress = {
+            # No new answer: working it out again would say that the speed is 0
+            if ($Latest -and $Latest.Time -eq $last.Time) { return $last.Items }
             $now = if ($Latest) { $Latest.Time } else { Get-Date }
-            $jobs = if ($Latest) { @($Latest.Jobs) } else { @(& $readJobs -AllUsers:$AllUsers) }
-            foreach ($job in $jobs) {
-                & $convert -Job $job -History $history -Now $now
-            }
+            $jobs = if ($Latest) { @($Latest.Data | Where-Object { $_ }) } else { @(& $readJobs -AllUsers:$AllUsers) }
+            $items = @(foreach ($job in $jobs) { & $convert -Job $job -History $history -Now $now })
             $current = @($jobs | ForEach-Object { $_.JobId })
             foreach ($id in @($history.Keys)) {
                 if ($id -notin $current) { $history.Remove($id) }
             }
+            $last.Time = $now
+            $last.Items = $items
+            $items
         }.GetNewClosure()
         Pause       = { param($Id) & $act -Id $Id -Action Pause -AllUsers:$AllUsers }.GetNewClosure()
         Resume      = { param($Id) & $act -Id $Id -Action Resume -AllUsers:$AllUsers }.GetNewClosure()

@@ -8,6 +8,7 @@ function New-ComputerPoller {
         Invoke-PollerRound picks them up. Returns a hashtable with:
 
         - Pool     the RunspacePool, or $null when there are no other PCs
+        - Sources  the download sources that are read on the other PCs (Get-DownloadSource)
         - Targets  one hashtable per other PC:
           - Name, Group, IntervalSeconds  from the config
           - CimSession, PSSession   the connections, $null until they are open
@@ -26,9 +27,10 @@ function New-ComputerPoller {
           - LoginRefused            true after a refused login, CredentialTime then tells
                                     whether the credential was saved again
           - Logged                  the problems that were logged since the PC was online
-          - Failing                 true while a part of the reading goes wrong, so it is
+          - Failing                 the parts of the reading that go wrong now, so each one is
                                     logged once
-          - Collector, Latest, Adapters, Items, State
+          - Latest                  per source its last answer (Data) and the Time of it
+          - Collector, Adapters, Items, ReadAt, State
                                     the speeds and downloads of this PC, kept apart from
                                     the other PCs. State is $null until the first answer
 
@@ -54,7 +56,9 @@ function New-ComputerPoller {
     )
 
     $remote = @($Computers | Where-Object { -not $_.IsCentral })
-    $poller = @{ Pool = $null; Targets = @() }
+    $sources = @(Get-DownloadSource | Where-Object { $_.Remote })
+    # Without the script blocks, those belong to this runspace and the read runs in another one
+    $poller = @{ Pool = $null; Targets = @(); Sources = @($sources | ForEach-Object { @{ Name = $_.Name; Title = $_.Title; Code = $_.Code; Slow = $_.Slow } }) }
     if ($remote.Count -eq 0) {
         return $poller
     }
@@ -63,8 +67,12 @@ function New-ComputerPoller {
     $poller.Pool = New-PollerPool -Size (2 * $remote.Count)
     try {
         $poller.Targets = @(foreach ($computer in $remote) {
-                $latest = @{ Jobs = @(); Time = $null }
                 $actionQueue = [System.Collections.Generic.Queue[object]]::new()
+                $latest = @{}
+                $adapters = @(foreach ($source in $sources) {
+                        $latest[$source.Name] = @{ Data = $null; Time = $null }
+                        & $source.Remote $latest[$source.Name] $actionQueue $computer.Name
+                    })
                 $target = @{
                     Name            = $computer.Name
                     Group           = $computer.Group
@@ -86,11 +94,12 @@ function New-ComputerPoller {
                     LoginRefused    = $false
                     CredentialTime  = [datetime]::MinValue
                     Logged          = [System.Collections.Generic.HashSet[string]]::new()
-                    Failing         = $false
+                    Failing         = @()
                     Collector       = New-Collector -NoSession
                     Latest          = $latest
-                    Adapters        = @(New-BitsAdapter -Latest $latest -ActionQueue $actionQueue -ComputerName $computer.Name)
+                    Adapters        = $adapters
                     Items           = @()
+                    ReadAt          = $null
                     State           = $null
                 }
                 try {
