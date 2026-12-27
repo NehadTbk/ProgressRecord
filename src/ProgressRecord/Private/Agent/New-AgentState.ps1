@@ -21,10 +21,12 @@ function New-AgentState {
         with an unknown size comes after the ones with a known size. A paused or waiting
         download that has no buttons comes last: a game that stays paused in Steam for weeks
         would otherwise hide a download that runs. When nothing is unfinished, a failed
-        download comes before a finished one, so an error stays visible.
+        download comes before a finished one, so an error stays visible. Of the finished ones
+        the last one that finished is shown.
 
     .PARAMETER Collector
-        The collector, updated for this round. Its Downloads get the bytes of this round.
+        The collector, updated for this round. Its Downloads get the bytes of this round, and
+        its Finished the downloads that are done.
 
     .PARAMETER Items
         The progress items of every adapter.
@@ -62,6 +64,18 @@ function New-AgentState {
 
     $withButtons = @($Adapters | Where-Object { @($_.Supports).Count -gt 0 } | ForEach-Object { $_.Name })
     $unfinished = @($items | Where-Object { $_.Status -in 'Downloading', 'Waiting', 'Paused' })
+    # The last one that finished comes first. Kept every round, also while another download runs.
+    # One that is missing keeps its place: when a source can't be read for a moment, its old
+    # download would otherwise count as the last one. 50 is far more than a PC shows
+    $done = @($items | Where-Object Status -EQ 'Done')
+    $doneKeys = @($done | ForEach-Object { "$($_.Source)|$($_.Id)" })
+    $busyKeys = @($items | Where-Object Status -NE 'Done' | ForEach-Object { "$($_.Source)|$($_.Id)" })
+    $Collector.Finished = @(
+        $doneKeys | Where-Object { $_ -notin $Collector.Finished }
+        $Collector.Finished | Where-Object { $_ -and $_ -notin $busyKeys }
+    ) | Select-Object -First 50
+    $lastDone = $Collector.Finished | Where-Object { $_ -in $doneKeys } | Select-Object -First 1
+
     $focus = if ($unfinished) {
         $unfinished |
             Sort-Object -Property @{ Expression = { $_.Status -eq 'Downloading' -or $_.Source -in $withButtons }; Descending = $true },
@@ -70,7 +84,8 @@ function New-AgentState {
             Select-Object -First 1
     }
     else {
-        @($items | Where-Object Status -EQ 'Failed') + @($items | Where-Object Status -EQ 'Done') | Select-Object -First 1
+        @($items | Where-Object Status -EQ 'Failed') +
+        @($done | Where-Object { "$($_.Source)|$($_.Id)" -eq $lastDone }) | Select-Object -First 1
     }
 
     $status = if ($focus) { $focus.Status.ToLowerInvariant() } else { 'idle' }

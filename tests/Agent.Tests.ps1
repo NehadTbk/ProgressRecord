@@ -140,6 +140,45 @@ Describe 'New-AgentState' {
         @($state.Actions) | Should -HaveCount 0
     }
 
+    It 'shows the download that finished last when everything is finished' {
+        $steam = Get-TestItem -Id 'game' -Source 'Steam' -Status Done -Done 1000
+        $busy = Get-TestItem -Id 'update' -Source 'WindowsUpdate' -Total $null
+        $ready = Get-TestItem -Id 'update' -Source 'WindowsUpdate' -Status Done -Total $null
+        $rounds = @(
+            @{ Items = @($steam); Expected = 'game' }
+            @{ Items = @($steam, $busy); Expected = 'update' }
+            @{ Items = @($steam, $ready); Expected = 'update' }
+            @{ Items = @($steam, $ready); Expected = 'update' }
+            # The same game downloads once more and finishes last now
+            @{ Items = @((Get-TestItem -Id 'game' -Source 'Steam'), $ready); Expected = 'game' }
+            @{ Items = @($steam, $ready); Expected = 'game' }
+            # Steam can't be read for one round
+            @{ Items = @($ready); Expected = 'update' }
+            @{ Items = @($steam, $ready); Expected = 'game' }
+        )
+        foreach ($round in $rounds) {
+            (New-AgentState -Collector $collector -Items $round.Items -Adapters @($adapter)).Focus.Id | Should -Be $round.Expected
+        }
+        $collector.Finished | Should -Be @('Steam|game', 'WindowsUpdate|update')
+    }
+
+    It 'does not go back to an older download when that one was gone for a moment' {
+        $steam = Get-TestItem -Id 'game' -Source 'Steam' -Status Done -Done 1000
+        $ready = Get-TestItem -Id 'update' -Source 'WindowsUpdate' -Status Done -Total $null
+        foreach ($items in @($steam), @($steam, $ready), @($ready), @($steam, $ready)) {
+            $state = New-AgentState -Collector $collector -Items $items -Adapters @($adapter)
+        }
+        $state.Focus.Id | Should -Be 'update'
+    }
+
+    It 'does not remember finished downloads forever' {
+        foreach ($i in 1..60) {
+            $null = New-AgentState -Collector $collector -Items (Get-TestItem -Id "job$i" -Status Done -Done 1000) -Adapters @($adapter)
+        }
+        $collector.Finished | Should -HaveCount 50
+        $collector.Finished[0] | Should -Be 'Fake|job60'
+    }
+
     It 'offers Resume instead of Pause for a paused download' {
         $state = New-AgentState -Collector $collector -Items @(Get-TestItem -Status Paused) -Adapters @($adapter)
         $state.Actions | Should -Be @('Resume', 'Cancel')

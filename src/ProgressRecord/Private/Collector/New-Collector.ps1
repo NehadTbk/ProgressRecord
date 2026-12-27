@@ -15,6 +15,8 @@ function New-Collector {
         - ExcludeAdapter  network adapters left out of the network speed
         - Downloads       per running download its bytes over the last 30 seconds, for the
                           time left (Add-DownloadSample)
+        - Finished        the downloads that are done, the last one that finished first
+                          (New-AgentState)
         - Peak            highest network speed since the start, in Mbps
         - NetMbps         network speed of the last sample, in Mbps
         - DiskMBps        disk write speed of the last sample, in MB/s
@@ -61,6 +63,7 @@ function New-Collector {
         OwnsSession    = $ownsSession
         ExcludeAdapter = $ExcludeAdapter
         Downloads      = @{}
+        Finished       = @()
         Peak           = 0.0
         NetMbps        = 0.0
         DiskMBps       = 0.0
