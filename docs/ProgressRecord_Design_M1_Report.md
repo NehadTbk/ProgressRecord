@@ -70,4 +70,4 @@ Before any download source or automation is built, the module gets the fixed str
 - [Test-Json](https://learn.microsoft.com/powershell/module/microsoft.powershell.utility/test-json), Microsoft Learn
 - [JSON Schema draft 2020-12](https://json-schema.org/draft/2020-12), json-schema.org
 
-The full list of sources for the project is in the Sources appendix.
+The full list of sources for the project is in the [Sources appendix](ProgressRecord_Sources_Appendix.md).

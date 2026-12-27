@@ -13,7 +13,7 @@ This report explains how ProgressRecord is built and why. It gives the problem, 
 - [M4 report](ProgressRecord_Design_M4_Report.md): more download sources (time left of the download itself, Steam, Windows Update, Windows Update on the other PCs)
 - A new report is added when each next milestone is done
 
-The full list of choices is in the Decisions appendix, and the commands and results of every test are in the Feasibility tests appendix.
+The full list of choices is in the [Decisions appendix](ProgressRecord_Decisions_Appendix.md), and the commands and results of every test are in the [Feasibility tests appendix](ProgressRecord_Feasibility_Tests_Appendix.md).
 
 ## Where to find what
 
@@ -22,7 +22,7 @@ This table shows for every criterion of the rubric where the proof is.
 | Criterion | Where to find it | What it shows |
 | --- | --- | --- |
 | Analysis | [Analysis report](ProgressRecord_Analysis_Report.md) | The infrastructure of a classroom or small office, how downloads work there today, the remoting tests and a SWOT |
-| Design | This report, the milestone reports, the Decisions and Feasibility tests appendices | What I looked at, tested and kept for every part, and why |
+| Design | This report, the milestone reports, the [Decisions](ProgressRecord_Decisions_Appendix.md) and [Feasibility tests](ProgressRecord_Feasibility_Tests_Appendix.md) appendices | What I looked at, tested and kept for every part, and why |
 | Knowledge acquisition | [Knowledge and Setup report](ProgressRecord_Knowledge_and_Setup_Report.md), [M4 report](ProgressRecord_Design_M4_Report.md) (measuring Steam and Windows Update first) | What I had to learn, the problems I ran into and how I solved them, and how I measured an unknown source before building on it |
 | Usability | README (How to use it), [M2 report](ProgressRecord_Design_M2_Report.md) (virtual display, dry run), [M3 report](ProgressRecord_Design_M3_Report.md) (overview screen), [M4 report](ProgressRecord_Design_M4_Report.md) (time left of the download itself) | One command to start, one window with all PCs and buttons, a time left that isn't fooled by other downloads, and log messages that say how to fix a connection |
 | Robust | [M1 report](ProgressRecord_Design_M1_Report.md) (config, logging and errors), [M3 report](ProgressRecord_Design_M3_Report.md) (online status, actions), [M4 report](ProgressRecord_Design_M4_Report.md) (slow and wrong reads of Windows Update) | A wrong config is refused, one failure never stops the agent, a PC that is off never holds up the others, and a slow or wrong read of a source is caught |
@@ -102,4 +102,4 @@ Other things I tested and didn't keep are in the M0 report: the Steam appmanifes
 
 ## Sources
 
-The sources for each part are listed in the milestone reports. The full list of sources for the project is in the Sources appendix.
+The sources for each part are listed in the milestone reports. The full list of sources for the project is in the [Sources appendix](ProgressRecord_Sources_Appendix.md).

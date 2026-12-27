@@ -6,7 +6,7 @@ Dec 27, 2026 · Nehad
 
 This report covers M4, where Steam and Windows Update were added as download sources next to BITS. Windows Update is followed on every PC, Steam only on Central-PC. The time left now comes from the speed of the download itself. M4 was finished on 27 December 2026 with 532 Pester tests passing in CI. The overview of the whole design is in the [general Design report](ProgressRecord_Design_Report.md), and the several PCs version it builds on is in the [M3 report](ProgressRecord_Design_M3_Report.md).
 
-This report has the main choices, the smaller ones are in the Decisions appendix. Before building the two adapters I measured a real Steam download and a real Windows Update (feasibility test 28), because those numbers decide how the progress is worked out.
+This report has the main choices, the smaller ones are in the [Decisions appendix](ProgressRecord_Decisions_Appendix.md). Before building the two adapters I measured a real Steam download and a real Windows Update (feasibility test 28), because those numbers decide how the progress is worked out.
 
 ## Time left of the download itself
 
@@ -93,4 +93,4 @@ Some cases were never tested for real, for example a big monthly update and an u
 - [open-steamworks: AppsCommon.h](https://github.com/SteamRE/open-steamworks/blob/master/Open%20Steamworks/AppsCommon.h), SteamRE on GitHub (not official)
 - [RunspacePool class](https://learn.microsoft.com/dotnet/api/system.management.automation.runspaces.runspacepool), Microsoft Learn
 
-The full list of sources for the project is in the Sources appendix.
+The full list of sources for the project is in the [Sources appendix](ProgressRecord_Sources_Appendix.md).

@@ -103,4 +103,4 @@ So the infrastructure needs a one-time setup per PC, and the tool has to work wi
 - [KeyValues format](https://developer.valvesoftware.com/wiki/KeyValues), Valve Developer Community
 - [Monitor Delivery Optimization](https://learn.microsoft.com/windows/deployment/do/waas-delivery-optimization-monitor), Microsoft Learn
 
-The full list of sources for the project is in the Sources appendix.
+The full list of sources for the project is in the [Sources appendix](ProgressRecord_Sources_Appendix.md).
