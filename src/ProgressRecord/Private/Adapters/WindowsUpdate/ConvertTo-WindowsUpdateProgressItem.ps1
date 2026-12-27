@@ -76,19 +76,32 @@ function ConvertTo-WindowsUpdateProgressItem {
     $unfinished = $false
     foreach ($file in $Info.Files) {
         $known = $Memory.Files[$file.FileId]
-        if ($known -and $file.Downloaded -ge $known.Bytes) {
+        # A new file can say Complete with 0 bytes for a few seconds before it starts
+        if ($file.Status -notin 'Complete', 'Caching' -or
+            ($file.Status -eq 'Complete' -and $file.Downloaded -eq 0 -and $file.Size -gt 0 -and -not $known -and -not $firstRead)) {
+            $unfinished = $true
+        }
+
+        # Windows can say 0 for a moment while something else reads the list too. Nothing is
+        # lost by skipping that: a file that really starts over has fewer bytes in the next read
+        if ($file.Downloaded -eq 0) {
+            if ($known) { $known.Seen = $Now }
+            elseif ($firstRead -and $file.Status -in 'Complete', 'Caching') {
+                # An old file, its bytes came in before the first read
+                $Memory.Files[$file.FileId] = @{ Bytes = [long]0; Old = $true; Seen = $Now }
+            }
+            continue
+        }
+        if ($known.Old) {
+            # The first real number of an old file, only the bytes after this one count
+        }
+        elseif ($known -and $file.Downloaded -ge $known.Bytes) {
             $newBytes += $file.Downloaded - $known.Bytes
         }
         elseif ($file.Status -ne 'Caching' -and -not ($firstRead -and $file.Status -eq 'Complete')) {
             $newBytes += $file.Downloaded
         }
         $Memory.Files[$file.FileId] = @{ Bytes = $file.Downloaded; Seen = $Now }
-
-        # A new file can say Complete with 0 bytes for a few seconds before it starts
-        if ($file.Status -notin 'Complete', 'Caching' -or
-            ($file.Status -eq 'Complete' -and $file.Downloaded -eq 0 -and $file.Size -gt 0)) {
-            $unfinished = $true
-        }
     }
     # Not right away: when a file is missing in one read, all its bytes would count again
     foreach ($id in @($Memory.Files.Keys)) {

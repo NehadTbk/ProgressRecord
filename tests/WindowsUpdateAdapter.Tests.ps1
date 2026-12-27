@@ -70,6 +70,20 @@ Describe 'Get-DeliveryOptimizationInfo' {
         finally { $pool.Dispose() }
     }
 
+    It 'tries again when Windows fails for a moment' {
+        $script:tries = 0
+        function Get-DeliveryOptimizationStatus {
+            [CmdletBinding()]
+            param()
+            $script:tries++
+            if ($script:tries -lt 3) { Write-Error 'failed' }
+            $script:list
+        }
+        Mock Start-Sleep { }
+        (Get-DeliveryOptimizationInfo).Files | Should -HaveCount 1
+        $script:tries | Should -Be 3
+    }
+
     It 'throws when Windows gives an error' {
         function Get-DeliveryOptimizationStatus { [CmdletBinding()] param() Write-Error 'service is off' }
         { Get-DeliveryOptimizationInfo } | Should -Throw '*service is off*'
@@ -110,12 +124,28 @@ Describe 'ConvertTo-WindowsUpdateProgressItem' {
         }
 
         It 'counts a file again that starts over (<Name>)' -ForEach @(
-            @{ Name = 'at 0'; Bytes = 0; Expected = 100 }
-            @{ Name = 'a bit further'; Bytes = 30; Expected = 130 }
+            @{ Name = 'at 0'; Bytes = 0, 40; Expected = 140 }
+            @{ Name = 'a bit further'; Bytes = 30, 40; Expected = 140 }
         ) {
             $null = Read-TestUpdate
             $null = Read-TestUpdate -Files (Get-TestFile a -Bytes 100)
-            (Read-TestUpdate -Files (Get-TestFile a -Bytes $Bytes)).BytesDone | Should -Be $Expected
+            foreach ($b in $Bytes) { $item = Read-TestUpdate -Files (Get-TestFile a -Bytes $b) }
+            $item.BytesDone | Should -Be $Expected
+        }
+
+        It 'does not count a file twice when Windows says 0 bytes for a moment (<_>)' -ForEach 'Downloading', 'Complete', 'Caching' {
+            $null = Read-TestUpdate
+            $null = Read-TestUpdate -Files (Get-TestFile a -Bytes 100)
+            foreach ($b in 100, 0, 100, 0, 0, 110) { $item = Read-TestUpdate -Files (Get-TestFile a -Status $_ -Bytes $b) }
+            $item.BytesDone | Should -Be 110
+        }
+
+        It 'does not count an old file when the first read says 0 bytes for it (<_>)' -ForEach 'Complete', 'Caching' {
+            Read-TestUpdate -Files (Get-TestFile old -Status $_ -Bytes 0) | Should -BeNullOrEmpty
+            Read-TestUpdate -Files (Get-TestFile old -Status $_ -Bytes 0) | Should -BeNullOrEmpty
+            Read-TestUpdate -Files (Get-TestFile old -Status $_ -Bytes 5000) | Should -BeNullOrEmpty
+            # From here it is a normal file
+            (Read-TestUpdate -Files (Get-TestFile old -Bytes 5100)).BytesDone | Should -Be 100
         }
 
         It 'counts a file again that comes back with the same size after a while' {
@@ -337,7 +367,7 @@ Describe 'New-WindowsUpdateAdapter' {
         $script:files = @(Get-TestFile a -Bytes 100)
         (& $adapter.GetProgress).BytesDone | Should -Be 100
         $script:ready = $false
-        Start-Sleep -Milliseconds 1100
+        foreach ($i in 1..3) { Start-Sleep -Milliseconds 500; $item = & $adapter.GetProgress 3>$null }
         foreach ($i in 1..3) { & $adapter.GetProgress 3>$null | Should -BeNullOrEmpty }
         @(Get-TestLog) | Should -HaveCount 1
         @(Get-TestLog)[0] | Should -Match 'gave no answer for 1 seconds'
@@ -367,6 +397,54 @@ Describe 'New-WindowsUpdateAdapter' {
         $script:files = @(Get-TestFile a -Bytes 100)
         $null = & $adapter.GetProgress
         & $other.GetProgress | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'New-WindowsUpdateAdapter for another PC' {
+    BeforeEach {
+        $script:ProgressRecordLogFolder = Join-Path $TestDrive ([guid]::NewGuid())
+        function New-PollerPool { throw 'must not read this PC' }
+        $pc = 'PC-A'
+        $latest = @{ Data = $null; Time = $null }
+        $adapter = New-WindowsUpdateAdapter -Latest $latest -ComputerName $pc
+        function Get-TestLog {
+            Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log -ErrorAction SilentlyContinue | Get-Content
+        }
+    }
+
+    It 'follows the contract, without buttons and without something to close' {
+        Test-AdapterContract -Adapter $adapter | Should -BeTrue
+        $adapter.Supports | Should -HaveCount 0
+        $adapter.Keys | Should -Not -Contain 'Close'
+    }
+
+    It 'only uses the answers it is given, each one once' {
+        & $adapter.GetProgress | Should -BeNullOrEmpty
+        $latest.Data = [pscustomobject]@{ Files = @(Get-TestFile a -Bytes 100) }
+        $latest.Time = Get-Date
+        foreach ($i in 1..3) { (& $adapter.GetProgress).BytesDone | Should -Be 100 }
+        $latest.Data = [pscustomobject]@{ Files = @(Get-TestFile a -Bytes 250) }
+        $latest.Time = $latest.Time.AddSeconds(3)
+        (& $adapter.GetProgress).BytesDone | Should -Be 250
+        @(Get-TestLog) | Should -HaveCount 0
+    }
+
+    It 'logs the name of the PC when the answers stop' {
+        $adapter = New-WindowsUpdateAdapter -Latest $latest -ComputerName $pc -TooOldSeconds 1
+        $latest.Data = [pscustomobject]@{ Files = @(Get-TestFile a -Bytes 100) }
+        $latest.Time = Get-Date
+        foreach ($i in 1..4) { $item = & $adapter.GetProgress 3>$null; Start-Sleep -Milliseconds 500 }
+        $item | Should -BeNullOrEmpty
+        @(Get-TestLog) | Should -HaveCount 1
+        @(Get-TestLog)[0] | Should -Match '\[Adapter WindowsUpdate on PC-A\] Windows Update gave no answer'
+    }
+
+    It 'logs nothing when the PC was off for a while' {
+        $adapter = New-WindowsUpdateAdapter -Latest $latest -ComputerName $pc -TooOldSeconds 1
+        $null = & $adapter.GetProgress
+        Start-Sleep -Milliseconds 1200
+        $null = & $adapter.GetProgress
+        @(Get-TestLog) | Should -HaveCount 0
     }
 }
 

@@ -12,7 +12,7 @@ function Invoke-PollerRound {
 
         1. Old connections are closed, one at a time.
         2. Is its background work ready? A new connection is kept. A new sample goes to
-           the collector and the BITS adapter of that PC, and its state is built again.
+           the collector and the adapters of that PC, and its state is built again.
         3. Not ready after LateSeconds? That is logged once. After 10 seconds the PC counts
            as offline or lost, and the read is stopped and left behind, so a new
            connection can be tried. The first read after connecting gets 30 seconds,
@@ -232,6 +232,7 @@ function Invoke-PollerRound {
             $target.Job = Start-PollerJob -Pool $Poller.Pool -Command 'Read-ComputerSample' -Parameters @{
                 CimSession     = $target.CimSession
                 PSSession      = $target.PSSession
+                Sources        = $Poller.Sources
                 ExcludeAdapter = $target.Collector.ExcludeAdapter
             }
             $target.JobStarted = $now

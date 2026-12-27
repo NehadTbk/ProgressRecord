@@ -18,6 +18,10 @@ function Get-DeliveryOptimizationInfo {
 
         A finished file drops out of the list after a minute, except the ones that are Caching.
 
+        Windows now and then fails to read the list ("Retreiving file information failed"),
+        mostly when something else reads it at the same time. A moment later it works, so it
+        only counts as an error after 3 tries.
+
         Only reads, and only returns plain values (text and numbers). Written for Windows
         PowerShell 5.1, so it can run on the other PCs. This can take seconds when Windows is
         busy, so it runs in the background.
@@ -31,7 +35,20 @@ function Get-DeliveryOptimizationInfo {
 
     # Also stops when the command itself is missing, -ErrorAction Stop doesn't cover that
     $ErrorActionPreference = 'Stop'
-    $files = Get-DeliveryOptimizationStatus -ErrorAction Stop |
+    $tries = 3
+    for ($try = 1; ; $try++) {
+        try {
+            # The warning only says that there are no downloads
+            $all = @(Get-DeliveryOptimizationStatus -ErrorAction Stop -WarningAction SilentlyContinue)
+            break
+        }
+        catch {
+            if ($try -ge $tries) { throw }
+            Start-Sleep -Milliseconds 300
+        }
+    }
+
+    $files = $all |
         Where-Object { $_.PredefinedCallerApplication -eq 'WU Client Download' } |
         ForEach-Object {
             [pscustomobject]@{

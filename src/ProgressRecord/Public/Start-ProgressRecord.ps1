@@ -88,7 +88,7 @@ function Start-ProgressRecord {
     try {
         # Inside the try, so a failing start still closes what was already opened
         $collector = New-Collector
-        $adapters = @((New-BitsAdapter), (New-SteamAdapter), (New-WindowsUpdateAdapter) | Where-Object { Test-AdapterContract -Adapter $_ })
+        $adapters = @(Get-DownloadSource | ForEach-Object { & $_.Local } | Where-Object { Test-AdapterContract -Adapter $_ })
         $screen = if ($Display -eq 'Virtual') { Start-VirtualDisplay } else { New-ConsoleDisplay }
 
         Write-ProgressRecordLog -Source 'Agent' -Message 'Agent started' -Data ([ordered]@{

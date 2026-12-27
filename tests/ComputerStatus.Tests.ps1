@@ -26,12 +26,13 @@ Describe 'Update-ComputerStatus' {
         Mock Write-Warning { }
 
         function Get-TestTarget {
-            param([string]$Status = 'online', [string]$Download)
-            $items = @(if ($Download) { [pscustomobject]@{ Status = $Download; BytesDone = 400; Speed = 50 } })
+            param([string]$Status = 'online', [string]$Download, [string]$Source = 'Bits')
+            $items = @(if ($Download) { [pscustomobject]@{ Source = $Source; Status = $Download; BytesDone = 400; Speed = 50 } })
             @{
                 Name   = 'PC-A'
                 Status = $Status
                 Items  = $items
+                Adapters = @(@{ Name = 'Bits'; Supports = @('Pause') }, @{ Name = 'WindowsUpdate'; Supports = @() })
                 Logged = [System.Collections.Generic.HashSet[string]]::new()
                 State  = [ordered]@{
                     Status = 'downloading'; NetMbps = 100; DiskMBps = 5; Items = $items
@@ -55,6 +56,16 @@ Describe 'Update-ComputerStatus' {
     ) {
         $target = Get-TestTarget -Status $From -Download $Download
         Update-ComputerStatus -Target $target -Answered $Answered -Reason 'x'
+        $target.Status | Should -Be $To
+    }
+
+    It 'is <To> when it stops while Windows Update is <Download>' -ForEach @(
+        @{ Download = 'Downloading'; To = 'lost' }
+        @{ Download = 'Waiting'; To = 'offline' }
+        @{ Download = 'Done'; To = 'offline' }
+    ) {
+        $target = Get-TestTarget -Download $Download -Source 'WindowsUpdate'
+        Update-ComputerStatus -Target $target -Answered $false -Reason 'x'
         $target.Status | Should -Be $To
     }
 

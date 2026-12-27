@@ -15,6 +15,14 @@ function New-WindowsUpdateAdapter {
 
         Close stops the background work, the agent calls it when it stops.
 
+    .PARAMETER Latest
+        For another PC: a hashtable with Data (what Get-DeliveryOptimizationInfo returned
+        there) and Time (when it was read). The adapter then only works with these answers
+        and reads nothing itself, so it has no Close.
+
+    .PARAMETER ComputerName
+        For another PC: its name, only used in the log.
+
     .PARAMETER TooOldSeconds
         After this many seconds without a good answer the download is not shown any more.
 
@@ -30,12 +38,17 @@ function New-WindowsUpdateAdapter {
     [CmdletBinding()]
     [OutputType([hashtable])]
     param(
+        [System.Collections.IDictionary]$Latest,
+
+        [string]$ComputerName,
+
         [ValidateRange(1, 3600)]
         [int]$TooOldSeconds = 60
     )
 
     $memory = @{}
-    $state = @{ Pool = $null; Job = $null; Items = @(); LastAnswer = $null; Problem = $null }
+    $state = @{ Pool = $null; Job = $null; Items = @(); LastAnswer = $null; LastCall = $null; Seen = $null; Problem = $null }
+    $source = if ($Latest) { "Adapter WindowsUpdate on $ComputerName" } else { 'Adapter WindowsUpdate' }
     $openPool = ${function:New-PollerPool}
     $startJob = ${function:Start-PollerJob}
     $receiveJob = ${function:Receive-PollerJob}
@@ -44,27 +57,39 @@ function New-WindowsUpdateAdapter {
 
     # The functions are captured as script blocks because a closure (GetNewClosure) cannot
     # see the module's private functions by name
-    @{
+    $adapter = @{
         Name        = 'WindowsUpdate'
         Supports    = @()
         GetProgress = {
             # Not the local time, that jumps an hour when summer time starts or ends
             $now = [datetime]::UtcNow
-            if (-not $state.LastAnswer) { $state.LastAnswer = $now }
+            # After a long break nobody asked, so there could be no answer: the PC slept, or
+            # the other PC was off
+            if (-not $state.LastCall -or ($now - $state.LastCall).TotalSeconds -gt $TooOldSeconds) { $state.LastAnswer = $now }
+            $state.LastCall = $now
             $problem = $null
             try {
-                if ($state.Job -and $state.Job.Handle.IsCompleted) {
+                $info = $null
+                if ($Latest) {
+                    if ($Latest.Time -ne $state.Seen) {
+                        $state.Seen = $Latest.Time
+                        $info = $Latest.Data
+                    }
+                }
+                elseif ($state.Job -and $state.Job.Handle.IsCompleted) {
                     $job = $state.Job
                     $state.Job = $null
                     $info = & $receiveJob -Job $job
+                }
+                if ($info) {
                     $state.Items = @(& $convert -Info $info -Memory $memory -Now $now)
                     $state.LastAnswer = $now
                     if ($state.Problem) {
                         $state.Problem = $null
-                        & $log -Source 'Adapter WindowsUpdate' -Message 'Windows Update can be read again'
+                        & $log -Source $source -Message 'Windows Update can be read again'
                     }
                 }
-                if (-not $state.Job) {
+                if (-not $Latest -and -not $state.Job) {
                     if (-not $state.Pool) { $state.Pool = & $openPool -Size 1 }
                     $state.Job = & $startJob -Pool $state.Pool -Command 'Get-DeliveryOptimizationInfo' -Parameters @{}
                 }
@@ -79,7 +104,7 @@ function New-WindowsUpdateAdapter {
             }
             if ($problem -and $problem -ne $state.Problem) {
                 $state.Problem = $problem
-                & $log -Level Error -Source 'Adapter WindowsUpdate' -Message $problem
+                & $log -Level Error -Source $source -Message $problem
             }
             if (-not $tooOld) { $state.Items }
         }.GetNewClosure()
@@ -103,4 +128,10 @@ function New-WindowsUpdateAdapter {
             $state.Job = $null
         }.GetNewClosure()
     }
+
+    if ($Latest) {
+        $adapter.Computer = $ComputerName
+        $adapter.Remove('Close')
+    }
+    $adapter
 }

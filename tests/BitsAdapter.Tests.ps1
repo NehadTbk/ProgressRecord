@@ -255,7 +255,7 @@ Describe 'New-BitsAdapter' {
 
 Describe 'New-BitsAdapter for another PC' {
     BeforeEach {
-        $latest = @{ Jobs = @(); Time = $null }
+        $latest = @{ Data = $null; Time = $null }
         $adapter = New-BitsAdapter -Latest $latest
     }
 
@@ -280,7 +280,7 @@ Describe 'New-BitsAdapter for another PC' {
 
     It 'uses the jobs it is given, never BITS on this PC' {
         Mock Get-BitsTransfer { throw 'read BITS on this PC' }
-        $latest.Jobs = @(Get-FakeJobInfo -Bytes 250)
+        $latest.Data = @(Get-FakeJobInfo -Bytes 250)
         $latest.Time = Get-Date
         $items = @(& $adapter.GetProgress)
         $items | Should -HaveCount 1
@@ -289,9 +289,18 @@ Describe 'New-BitsAdapter for another PC' {
 
     It 'works out the speed from the time the jobs were read' {
         $start = Get-Date
-        $latest.Jobs = @(Get-FakeJobInfo -Bytes 100); $latest.Time = $start
+        $latest.Data = @(Get-FakeJobInfo -Bytes 100); $latest.Time = $start
         $null = & $adapter.GetProgress
-        $latest.Jobs = @(Get-FakeJobInfo -Bytes 700); $latest.Time = $start.AddSeconds(3)
+        $latest.Data = @(Get-FakeJobInfo -Bytes 700); $latest.Time = $start.AddSeconds(3)
+        (& $adapter.GetProgress).Speed | Should -Be 200
+    }
+
+    It 'keeps its last items while there is no new answer' {
+        $start = Get-Date
+        $latest.Data = @(Get-FakeJobInfo -Bytes 100); $latest.Time = $start
+        $null = & $adapter.GetProgress
+        $latest.Data = @(Get-FakeJobInfo -Bytes 700); $latest.Time = $start.AddSeconds(3)
+        $null = & $adapter.GetProgress
         (& $adapter.GetProgress).Speed | Should -Be 200
     }
 
