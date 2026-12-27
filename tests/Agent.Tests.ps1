@@ -171,11 +171,20 @@ Describe 'New-AgentState' {
         $state.Focus.Id | Should -Be 'update'
     }
 
+    It 'never forgets a finished download that is still there, also with more than 50' {
+        $items = @(foreach ($i in 1..60) { Get-TestItem -Id "job$i" -Status Done -Done 1000 })
+        $first = (New-AgentState -Collector $collector -Items $items -Adapters @($adapter)).Focus.Id
+        foreach ($i in 1..3) {
+            (New-AgentState -Collector $collector -Items $items -Adapters @($adapter)).Focus.Id | Should -Be $first
+        }
+    }
+
     It 'does not remember finished downloads forever' {
         foreach ($i in 1..60) {
             $null = New-AgentState -Collector $collector -Items (Get-TestItem -Id "job$i" -Status Done -Done 1000) -Adapters @($adapter)
         }
-        $collector.Finished | Should -HaveCount 50
+        # The one that is there, and the last 50 that are gone
+        $collector.Finished | Should -HaveCount 51
         $collector.Finished[0] | Should -Be 'Fake|job60'
     }
 

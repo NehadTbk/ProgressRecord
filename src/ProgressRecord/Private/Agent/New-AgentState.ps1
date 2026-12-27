@@ -66,14 +66,15 @@ function New-AgentState {
     $unfinished = @($items | Where-Object { $_.Status -in 'Downloading', 'Waiting', 'Paused' })
     # The last one that finished comes first. Kept every round, also while another download runs.
     # One that is missing keeps its place: when a source can't be read for a moment, its old
-    # download would otherwise count as the last one. 50 is far more than a PC shows
+    # download would otherwise count as the last one. Of those the last 50 are kept
     $done = @($items | Where-Object Status -EQ 'Done')
     $doneKeys = @($done | ForEach-Object { "$($_.Source)|$($_.Id)" })
     $busyKeys = @($items | Where-Object Status -NE 'Done' | ForEach-Object { "$($_.Source)|$($_.Id)" })
+    $gone = @($Collector.Finished | Where-Object { $_ -and $_ -notin $doneKeys -and $_ -notin $busyKeys } | Select-Object -First 50)
     $Collector.Finished = @(
         $doneKeys | Where-Object { $_ -notin $Collector.Finished }
-        $Collector.Finished | Where-Object { $_ -and $_ -notin $busyKeys }
-    ) | Select-Object -First 50
+        $Collector.Finished | Where-Object { $_ -in $doneKeys -or $_ -in $gone }
+    )
     $lastDone = $Collector.Finished | Where-Object { $_ -in $doneKeys } | Select-Object -First 1
 
     $focus = if ($unfinished) {

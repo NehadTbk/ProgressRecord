@@ -505,6 +505,28 @@ Describe 'Poller' {
             Get-TestLog | Should -Match 'Reading works again: Windows Update'
         }
 
+        It 'only says that a source works again after a real answer' {
+            Update-PollerTarget -Target $target -Sample (Get-TestSample -Errors 'Windows Update: service is off')
+            # The PC was connected again, the first read there is still running
+            $pending = Get-TestSample
+            $pending.Pending = @('Windows Update')
+            Update-PollerTarget -Target $target -Sample $pending
+            Update-PollerTarget -Target $target -Sample (Get-TestSample -Errors 'Windows Update: service is off')
+            $log = Get-TestLog
+            $log | Should -Not -Match 'works again'
+            [regex]::Matches($log, 'Could not read Windows Update') | Should -HaveCount 1
+            Update-PollerTarget -Target $target -Sample (Get-TestSample)
+            Get-TestLog | Should -Match 'Reading works again: Windows Update'
+        }
+
+        It 'logs nothing for a source that is only not ready yet' {
+            $pending = Get-TestSample
+            $pending.Pending = @('Windows Update')
+            Update-PollerTarget -Target $target -Sample $pending
+            Update-PollerTarget -Target $target -Sample (Get-TestSample)
+            Get-TestLog | Should -Not -Match 'Could not read|works again'
+        }
+
         It 'logs when reading works again' {
             Update-PollerTarget -Target $target -Sample (Get-TestSample -Errors 'disk speed: x')
             Update-PollerTarget -Target $target -Sample (Get-TestSample)
@@ -640,6 +662,7 @@ Describe 'Read-ComputerSample' {
         $sample.Sources.Bits.Slow | Should -BeFalse
         $sample.Sources.WindowsUpdate.Slow | Should -BeTrue
         $sample.Errors | Should -HaveCount 0
+        $sample.Pending | Should -HaveCount 0
         Should -Invoke Invoke-Command -Times 1 -Exactly -ParameterFilter { $ArgumentList -and $ArgumentList[0] -eq 'WindowsUpdate' -and $ArgumentList[1] -eq 'read updates' }
     }
 
@@ -667,6 +690,7 @@ Describe 'Read-ComputerSample' {
         $sample = Read-ComputerSample @connection
         $sample.Sources.Keys | Should -Be 'Bits'
         $sample.Errors | Should -HaveCount 0
+        $sample.Pending | Should -Be 'Windows Update'
     }
 
     It 'passes on why the slow read failed, and still counts as answered' {

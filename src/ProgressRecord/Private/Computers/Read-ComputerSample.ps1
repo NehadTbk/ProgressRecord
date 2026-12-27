@@ -12,6 +12,7 @@ function Read-ComputerSample {
                                that failed, or that has no new answer yet, is not in it
         - SourcesAnswered      true when the PC answered for at least one source
         - Errors               one text per part that failed, empty when all went well
+        - Pending              the titles of the slow sources that have no answer yet and no error
         - Answered             false when every part failed
         - Broken               true when one of the two connections seems to be gone, so
                                the PC must be connected again. The other one can still work
@@ -51,7 +52,7 @@ function Read-ComputerSample {
     )
 
     $ErrorActionPreference = 'Stop'
-    $sample = @{ NetBytes = 0.0; DiskBytes = 0.0; Sources = @{}; SourcesAnswered = $false; Errors = @(); Answered = $true; Broken = $false }
+    $sample = @{ NetBytes = 0.0; DiskBytes = 0.0; Sources = @{}; SourcesAnswered = $false; Errors = @(); Pending = @(); Answered = $true; Broken = $false }
 
     try { $sample.NetBytes = Get-NetworkBytesPerSecond -CimSession $CimSession -ExcludeAdapter $ExcludeAdapter }
     catch { $sample.Errors += "network speed: $($_.Exception.Message)" }
@@ -69,6 +70,7 @@ function Read-ComputerSample {
                 $code = [scriptblock]::Create(${function:Get-BackgroundAnswer})
                 $answer = Invoke-Command -Session $PSSession -ScriptBlock $code -ArgumentList $source.Name, $source.Code -ErrorAction Stop
                 if ($answer.Error) { $sample.Errors += "$($source.Title): $($answer.Error)" }
+                elseif (-not $answer.Ready) { $sample.Pending += $source.Title }
                 $new = $answer.Ready
                 $data = $answer.Data
             }

@@ -56,7 +56,10 @@ function Update-PollerTarget {
     }
     $Target.FirstRead = $false
 
-    $failing = @($Sample.Errors | ForEach-Object { ($_ -split ':')[0] })
+    # A source that failed and has no new answer yet still counts as failing: after connecting
+    # again, the first read on that PC starts without the old error
+    $failing = @($Sample.Errors | ForEach-Object { ($_ -split ':')[0] }) +
+        @($Target.Failing | Where-Object { $_ -in $Sample.Pending })
     $new = @($Sample.Errors | Where-Object { ($_ -split ':')[0] -notin $Target.Failing })
     if ($new) {
         Write-ProgressRecordLog -Level Error -Source "Computer $($Target.Name)" -Message "Could not read $($new -join '; ')"

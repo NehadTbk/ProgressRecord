@@ -69,7 +69,7 @@ Do these steps on the central PC, in PowerShell 7 (`pwsh`), from the repo folder
 | Windows Update | All PCs | MB and speed | None, use the Windows settings |
 
 - Windows Update has no percentage, because Windows doesn't give the real total. All updates that download at the same time are shown as one download.
-- Windows Update can say Waiting for a few minutes between two files. It says Done after 3 minutes without new bytes, and that stays until the next update.
+- Windows Update can say Waiting for a few minutes between two files. It says Done after 3 minutes without new bytes and without unfinished files, and that stays until the next update. An update that is paused halfway can keep saying Waiting.
 - Downloads of the Microsoft Store and Office are not followed.
 
 ### Good to know
