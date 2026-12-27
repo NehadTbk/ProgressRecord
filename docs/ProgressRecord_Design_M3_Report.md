@@ -6,7 +6,7 @@ Dec 25, 2026 · Nehad
 
 This report covers M3, the step from one PC to several. The agent on my own PC (Central-PC) now follows the downloads on other PCs too, shows them in one overview, tells me which PC is online, offline or lost, and can pause, resume and cancel a download on another PC from the window. M3 was finished on 25 December 2026 with 395 Pester tests passing in CI. The overview of the whole design is in the [general Design report](ProgressRecord_Design_Report.md), and the one PC version it builds on is in the [M2 report](ProgressRecord_Design_M2_Report.md).
 
-This report has the main choices, the smaller ones are in the Decisions appendix. I test with a Hyper-V VM (PR-VM01). A second VM would use too much RAM now, so PR-VM01 is listed twice in the PC list when I need two other PCs. The test with two real other PCs comes at the end of the project.
+This report has the main choices, the smaller ones are in the [Decisions appendix](ProgressRecord_Decisions_Appendix.md). I test with a Hyper-V VM (PR-VM01). A second VM would use too much RAM now, so PR-VM01 is listed twice in the PC list when I need two other PCs. The test with two real other PCs comes at the end of the project.
 
 ## Credentials
 
@@ -122,4 +122,4 @@ The tests with the 10 GB download also showed two problems: the agent stopped on
 - [Enable-PSRemoting](https://learn.microsoft.com/powershell/module/microsoft.powershell.core/enable-psremoting), Microsoft Learn
 - [Account lockout policy](https://learn.microsoft.com/en-us/windows/security/identity-protection/account-lockout-policy), Microsoft Learn
 
-The full list of sources for the project is in the Sources appendix.
+The full list of sources for the project is in the [Sources appendix](ProgressRecord_Sources_Appendix.md).

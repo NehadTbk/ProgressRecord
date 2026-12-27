@@ -97,4 +97,4 @@ The cost of the separate touch screen is the wiring (16 jumper wires and a bread
 - [Windows Forms](https://learn.microsoft.com/dotnet/desktop/winforms/), Microsoft Learn
 - [TFT\_eSPI](https://github.com/Bodmer/TFT_eSPI), Bodmer, GitHub
 
-The full list of sources for the project is in the Sources appendix.
+The full list of sources for the project is in the [Sources appendix](ProgressRecord_Sources_Appendix.md).

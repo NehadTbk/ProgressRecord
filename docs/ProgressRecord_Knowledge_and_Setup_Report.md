@@ -6,11 +6,11 @@ Dec 27, 2026 · Nehad
 
 This report shows what I had to learn to build ProgressRecord, the problems I ran into and how I solved them. The last part describes the development environment, so the setup can be repeated on another PC. I keep it up to date while I work.
 
-The numbers between brackets refer to the Decisions and Feasibility tests appendices.
+The numbers between brackets refer to the [Decisions](ProgressRecord_Decisions_Appendix.md) and [Feasibility tests](ProgressRecord_Feasibility_Tests_Appendix.md) appendices.
 
 ## What I had to learn
 
-I tested the risky parts with small scripts first, before building them into the module. The commands and results are in the Feasibility tests appendix.
+I tested the risky parts with small scripts first, before building them into the module. The commands and results are in the [Feasibility tests appendix](ProgressRecord_Feasibility_Tests_Appendix.md).
 
 | Topic | What I learned | Where I use it |
 | --- | --- | --- |
@@ -171,4 +171,4 @@ powershell -ExecutionPolicy Bypass -File .\Setup-DevEnvironment.ps1
 - [Library not working with esp32 Arduino core > 2.0.14 (issue 3329)](https://github.com/Bodmer/TFT_eSPI/issues/3329), TFT\_eSPI, GitHub
 - [Obsidian](https://obsidian.md), Obsidian
 
-The sources for remoting, CIM, runspaces, DPAPI and the other topics of the agent are in the Design reports. The full list for the project is in the Sources appendix.
+The sources for remoting, CIM, runspaces, DPAPI and the other topics of the agent are in the Design reports. The full list for the project is in the [Sources appendix](ProgressRecord_Sources_Appendix.md).
