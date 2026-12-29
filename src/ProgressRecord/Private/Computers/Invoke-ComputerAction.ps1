@@ -1,7 +1,7 @@
 function Invoke-ComputerAction {
     <#
     .SYNOPSIS
-        Pauses, resumes or cancels one BITS download on another PC.
+        Pauses, resumes or cancels one BITS download on another PC, or keeps that PC awake.
 
     .DESCRIPTION
         Runs in the background (see New-PollerPool). Returns a hashtable with:
@@ -18,10 +18,11 @@ function Invoke-ComputerAction {
         it runs one command at a time.
 
     .PARAMETER Id
-        The JobId of the download.
+        The JobId of the download. Only for Pause, Resume and Cancel.
 
     .PARAMETER Action
-        Pause, Resume or Cancel.
+        Pause, Resume or Cancel. KeepAwake keeps the PC awake for a while and LetSleep stops
+        that (Invoke-KeepAwakeTask).
 
     .EXAMPLE
         $answer = Invoke-ComputerAction -PSSession $sessions.PSSession -Id $jobId -Action Pause
@@ -32,11 +33,10 @@ function Invoke-ComputerAction {
         [Parameter(Mandatory)]
         [object]$PSSession,
 
-        [Parameter(Mandatory)]
-        [string]$Id,
+        [string]$Id = '',
 
         [Parameter(Mandatory)]
-        [ValidateSet('Pause', 'Resume', 'Cancel')]
+        [ValidateSet('Pause', 'Resume', 'Cancel', 'KeepAwake', 'LetSleep')]
         [string]$Action
     )
 
@@ -44,8 +44,15 @@ function Invoke-ComputerAction {
     try {
         # The text of the function goes along, the other PC doesn't have the module.
         # Remoting runs as administrator there, so it can also act on the jobs of other users.
-        $code = [scriptblock]::Create("param(`$Id, `$Action) `$ErrorActionPreference = 'Stop'; & { ${function:Invoke-BitsJobAction} } -Id `$Id -Action `$Action -AllUsers")
-        $null = Invoke-Command -Session $PSSession -ScriptBlock $code -ArgumentList $Id, $Action -ErrorAction Stop
+        if ($Action -in 'KeepAwake', 'LetSleep') {
+            $code = [scriptblock]::Create("param(`$Action) `$ErrorActionPreference = 'Stop'; & { ${function:Invoke-KeepAwakeTask} } -Action `$Action")
+            $arguments = @(if ($Action -eq 'KeepAwake') { 'Start' } else { 'Stop' })
+        }
+        else {
+            $code = [scriptblock]::Create("param(`$Id, `$Action) `$ErrorActionPreference = 'Stop'; & { ${function:Invoke-BitsJobAction} } -Id `$Id -Action `$Action -AllUsers")
+            $arguments = $Id, $Action
+        }
+        $null = Invoke-Command -Session $PSSession -ScriptBlock $code -ArgumentList $arguments -ErrorAction Stop
         $answer.Done = $true
     }
     catch {

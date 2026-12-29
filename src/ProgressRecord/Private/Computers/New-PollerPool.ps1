@@ -49,6 +49,7 @@ function New-PollerPool {
         'Get-DeliveryOptimizationInfo' = ${function:Get-DeliveryOptimizationInfo}
         'Invoke-ComputerAction'        = ${function:Invoke-ComputerAction}
         'Invoke-BitsJobAction'         = ${function:Invoke-BitsJobAction}
+        'Invoke-KeepAwakeTask'         = ${function:Invoke-KeepAwakeTask}
     }
     foreach ($name in $functions.Keys) {
         $initial.Commands.Add([System.Management.Automation.Runspaces.SessionStateFunctionEntry]::new($name, [string]$functions[$name]))

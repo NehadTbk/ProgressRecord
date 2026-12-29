@@ -819,7 +819,7 @@ Describe 'The real pool' {
     }
     AfterAll { $pool.Dispose() }
 
-    It 'knows <_>' -ForEach 'Open-ComputerSession', 'Close-ComputerSession', 'Read-ComputerSample', 'Get-NetworkBytesPerSecond', 'Get-DiskWriteBytesPerSecond', 'Get-BackgroundAnswer', 'Get-DeliveryOptimizationInfo', 'Invoke-ComputerAction', 'Invoke-BitsJobAction', 'Get-CimInstance' {
+    It 'knows <_>' -ForEach 'Open-ComputerSession', 'Close-ComputerSession', 'Read-ComputerSample', 'Get-NetworkBytesPerSecond', 'Get-DiskWriteBytesPerSecond', 'Get-BackgroundAnswer', 'Get-DeliveryOptimizationInfo', 'Invoke-ComputerAction', 'Invoke-BitsJobAction', 'Invoke-KeepAwakeTask', 'Get-CimInstance' {
         $job = Start-PollerJob -Pool $pool -Command 'Get-Command' -Parameters @{ Name = $_; ErrorAction = 'Stop' }
         Wait-TestJob -Job $job
         (Receive-PollerJob -Job $job).Name | Should -Be $_

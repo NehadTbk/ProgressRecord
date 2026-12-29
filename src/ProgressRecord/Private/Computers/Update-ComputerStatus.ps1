@@ -68,9 +68,9 @@ function Update-ComputerStatus {
         # Never kept for later: a cancel could then still happen an hour after the press
         while ($Target.ActionQueue.Count -gt 0) {
             $action = $Target.ActionQueue.Dequeue()
-            $end = if ($action.Started) { 'got no answer, the next read shows whether it worked' }
+            $end = if ($action.Started) { 'got no answer, it may have worked' }
             else { "dropped, the PC doesn't answer" }
-            Write-ProgressRecordLog -Level Warning -Source $action.Source -Message "$($action.Action) $end" -Data ([ordered]@{ Id = $action.Id })
+            Write-ProgressRecordLog -Level Warning -Source $action.Source -Message "$($action.Action) $end" -Data $(if ($action.Id) { [ordered]@{ Id = $action.Id } })
         }
     }
 

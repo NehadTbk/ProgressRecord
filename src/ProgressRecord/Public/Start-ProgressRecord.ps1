@@ -102,7 +102,7 @@ function Start-ProgressRecord {
 
         # The other PCs: connects in the background, so the display never waits for them
         $poller = Invoke-Safely -Source 'Poller' -ScriptBlock { New-ComputerPoller -Computers $computers }
-        $ruleEngine = Invoke-Safely -Source 'Rules' -ScriptBlock { New-RuleEngine -Computers $computers }
+        $ruleEngine = Invoke-Safely -Source 'Rules' -ScriptBlock { New-RuleEngine -Computers $computers -Targets $poller.Targets }
 
         while ($MaxRounds -eq 0 -or $round -lt $MaxRounds) {
             if ($screen.IsClosed -and (& $screen.IsClosed)) {

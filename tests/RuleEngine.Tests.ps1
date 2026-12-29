@@ -203,6 +203,78 @@ Describe 'Rule engine' {
         }
     }
 
+    Context 'other PCs, repeating and unread sources' {
+        It 'gives a condition every PC, also one that did not answer' {
+            $script:definitions = @(Get-TestDefinition -Extra @{ Condition = { param($State, $Computers, $Now) $script:all = $Computers; $script:time = $Now; $false } })
+            $engine = New-RuleEngine -Computers @((Get-TestComputer), (Get-TestComputer -Name 'PC-A' -IsCentral $false -Rules @{}), (Get-TestComputer -Name 'PC-B' -IsCentral $false -Rules @{}))
+            Step-Round 0 @((Get-TestRead), (Get-TestRead -Name 'PC-A' -Unread 'Bits'), @{ Name = 'PC-B'; State = $null })
+            $script:all.Name | Should -Be @('Central-PC', 'PC-A', 'PC-B')
+            $script:all.Ready | Should -Be @($true, $false, $false)
+            $script:all[1].State.Want | Should -BeTrue
+            $script:all[2].State | Should -BeNullOrEmpty
+            $script:time | Should -Be $engine.LastRound
+        }
+
+        It 'gives the rule of another PC its target' {
+            $script:definitions = @(@{ Name = 'KeepAwake'; New = { param($Settings, $Computer, $Target) $script:calls.Add("$($Computer.Name) $($Target.Id)") } })
+            $null = New-RuleEngine -Computers @((Get-TestComputer), (Get-TestComputer -Name 'PC-A' -IsCentral $false)) -Targets @(@{ Name = 'PC-A'; Id = 7 })
+            $calls | Should -Be @('Central-PC ', 'PC-A 7')
+        }
+
+        It 'runs a rule with ActWhenUnread also while a source can not be read, not while the PC is lost' {
+            $script:definitions = @(Get-TestDefinition -Extra @{ ActWhenUnread = $true })
+            $engine = New-RuleEngine -Computers @(Get-TestComputer)
+            Step-Round 0 (Get-TestRead -Status 'lost')
+            $calls | Should -HaveCount 0
+            Step-Round 1 (Get-TestRead -Unread 'Bits')
+            $calls | Should -HaveCount 1
+        }
+
+        It 'repeats an action with RepeatSeconds, and logs it once' {
+            $script:definitions = @(Get-TestDefinition -Extra @{ RepeatSeconds = 20 })
+            $engine = New-RuleEngine -Computers @(Get-TestComputer)
+            0..45 | ForEach-Object { Step-Round $_ }
+            $calls | Should -HaveCount 3
+            [regex]::Matches((Get-TestLog), 'Action done') | Should -HaveCount 1
+            46..70 | ForEach-Object { Step-Round $_ (Get-TestRead -Want $false) }
+            $calls | Should -HaveCount 4
+            $calls[-1] | Should -Be 'Revert KeepAwake Central-PC'
+        }
+
+        It 'repeats right away when the PC was <_>, it can have restarted' -ForEach 'offline', 'lost' {
+            $script:definitions = @(Get-TestDefinition -Extra @{ RepeatSeconds = 300 })
+            $engine = New-RuleEngine -Computers @(Get-TestComputer)
+            Step-Round 0
+            Step-Round 1 (Get-TestRead -Status $_)
+            $calls | Should -HaveCount 1
+            2..5 | ForEach-Object { Step-Round $_ }
+            $calls | Should -HaveCount 2
+        }
+
+        It 'tries a repeat that failed again after a minute, and says when it works' {
+            $script:fail = $false
+            $script:definitions = @(Get-TestDefinition -Extra @{ RepeatSeconds = 300; Action = { $script:calls.Add('Try'); if ($script:fail) { throw 'busy' } } })
+            $engine = New-RuleEngine -Computers @(Get-TestComputer)
+            Step-Round 0
+            $script:fail = $true
+            foreach ($second in 20, 40, 60, 80, 100, 120, 140, 160, 180, 200, 220, 240, 260, 280, 300, 320, 340) { Step-Round $second }
+            $calls | Should -HaveCount 2
+            $script:fail = $false
+            Step-Round 360
+            $calls | Should -HaveCount 3
+            $log = Get-TestLog
+            [regex]::Matches($log, 'Action failed: busy') | Should -HaveCount 1
+            [regex]::Matches($log, 'Action done') | Should -HaveCount 2
+        }
+
+        It 'does not repeat in a dry run' {
+            $script:definitions = @(Get-TestDefinition -Extra @{ RepeatSeconds = 5 })
+            $engine = New-RuleEngine -Computers @(Get-TestComputer)
+            0..20 | ForEach-Object { Step-Round $_ -DryRun }
+            [regex]::Matches((Get-TestLog), 'would run Action') | Should -HaveCount 1
+        }
+    }
+
     Context 'countdown' {
         BeforeEach {
             # Int64, like a number from the config

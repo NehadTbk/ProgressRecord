@@ -27,6 +27,10 @@ function Invoke-RuleAction {
         A hashtable that keeps the last error of the action and of Revert. With it, the same
         error is not logged again when the rule is tried again.
 
+    .PARAMETER Quiet
+        Doesn't log that it is done, unless it failed the last time. For an action that is
+        repeated.
+
     .EXAMPLE
         Invoke-RuleAction -Rule $rule -State $state -WhatIf
     #>
@@ -41,7 +45,9 @@ function Invoke-RuleAction {
 
         [switch]$Revert,
 
-        [System.Collections.IDictionary]$Failed = @{}
+        [System.Collections.IDictionary]$Failed = @{},
+
+        [switch]$Quiet
     )
 
     $step = if ($Revert) { 'Revert' } else { 'Action' }
@@ -66,8 +72,10 @@ function Invoke-RuleAction {
         # A program that ends with an error code (like shutdown.exe) also counts as failed
         $PSNativeCommandUseErrorActionPreference = $true
         & $scriptBlock $State | Out-Null
+        if (-not $Quiet -or $Failed.Contains($step)) {
+            Write-ProgressRecordLog -Source $source -Message "$step done"
+        }
         $Failed.Remove($step)
-        Write-ProgressRecordLog -Source $source -Message "$step done"
         $true
     }
     catch {

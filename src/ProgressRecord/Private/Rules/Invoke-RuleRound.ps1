@@ -9,6 +9,8 @@ function Invoke-RuleRound {
         - The condition becomes true: the action runs once. With a Countdown it first has to
           stay true for that many seconds.
         - The condition becomes false: a countdown stops. After an action, Revert runs once.
+        - The condition stays true: an action with RepeatSeconds runs again after that time,
+          and right away when the PC was away for a moment. It can have restarted.
         - An action or a revert that fails is tried again after a minute, as long as it is
           still needed. An action with a Countdown then counts down again first. The same
           error is logged once. A failed action can have done half of its work, so Revert
@@ -17,7 +19,8 @@ function Invoke-RuleRound {
         Nothing changes for a PC that is offline or lost, or when one of its download
         sources could not be read: then nobody knows whether the downloads are done. A
         countdown stops, and starts again from the beginning when the PC can be read.
-        The same goes for a rule with a condition that fails.
+        The same goes for a rule with a condition that fails. A rule with ActWhenUnread only
+        waits for a PC that is offline or lost.
 
         After 30 seconds without a round every countdown starts again. This PC was asleep
         then, and a countdown that ended meanwhile would act right after it wakes up.
@@ -64,31 +67,39 @@ function Invoke-RuleRound {
     $gap = $sinceLast -lt -$clockSeconds -or $sinceLast -gt $gapSeconds
     $Engine.LastRound = $Now
 
+    # All of them first, because a rule can look at the other PCs
+    $online = @{}
     foreach ($computer in $Engine.Computers) {
         $state = ($Computers | Where-Object { $_.Name -eq $computer.Name } | Select-Object -First 1).State
-        $computer.Ready = $state -and $state.Status -notin 'offline', 'lost' -and @($state.Unread | Where-Object { $_ }).Count -eq 0
+        $online[$computer.Name] = $state -and $state.Status -notin 'offline', 'lost'
+        $computer.Ready = $online[$computer.Name] -and @($state.Unread | Where-Object { $_ }).Count -eq 0
         if ($state) { $computer.State = $state }
+    }
+    $all = @($Engine.Computers | ForEach-Object { @{ Name = $_.Name; IsCentral = $_.IsCentral; State = $_.State; Ready = $_.Ready } })
 
+    foreach ($computer in $Engine.Computers) {
+        $state = $computer.State
         foreach ($entry in $computer.Rules) {
             $rule = $entry.Rule
             $source = "Rule $($rule.Name)"
             if ($rule.Computer) { $source += " on $($rule.Computer)" }
 
             if ($gap) { $entry.NextTry = [datetime]::MinValue }
+            if ($gap -or -not $online[$computer.Name]) { $entry.RepeatAt = [datetime]::MinValue }
             if ($gap -and $entry.DueAt) {
                 $entry.DueAt = $null
                 Write-ProgressRecordLog -Source $source -Message 'Countdown starts again, there was a gap between two rounds'
             }
 
             $stopped = $null
-            if (-not $computer.Ready) {
+            if (-not $online[$computer.Name] -or (-not $computer.Ready -and -not $rule.ActWhenUnread)) {
                 $stopped = 'the downloads of this PC can not be read now'
             }
             else {
                 try {
                     $answer = & {
                         $ErrorActionPreference = 'Stop'
-                        & $rule.Condition $state
+                        & $rule.Condition $state $all $Now
                     }
                     # A list would always count as true, also @($false, $false)
                     if ($answer -isnot [bool]) { throw 'it must return $true or $false' }
@@ -137,6 +148,11 @@ function Invoke-RuleRound {
                 $entry.Active = $done -or $DryRun
                 $entry.Undo = $rule.Contains('Revert')
                 if (-not $entry.Active) { $entry.NextTry = $Now.AddSeconds($retrySeconds) }
+                elseif ($rule.RepeatSeconds) { $entry.RepeatAt = $Now.AddSeconds($rule.RepeatSeconds) }
+            }
+            elseif ($answer -and $rule.RepeatSeconds -and $Now -ge $entry.RepeatAt -and -not $DryRun) {
+                $done = Invoke-RuleAction -Rule $rule -State $state -Failed $entry.Failed -Quiet -WhatIf:$false -Confirm:$false
+                $entry.RepeatAt = $Now.AddSeconds($(if ($done) { $rule.RepeatSeconds } else { $retrySeconds }))
             }
             elseif (-not $answer -and $entry.Undo) {
                 $done = Invoke-RuleAction -Rule $rule -State $state -Revert -Failed $entry.Failed -WhatIf:$DryRun -Confirm:$false

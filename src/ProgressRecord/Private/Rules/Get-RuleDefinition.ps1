@@ -8,9 +8,10 @@ function Get-RuleDefinition {
 
         - Name  the name of the rule, the same as its settings in the config
         - New   makes the rule for one PC, see Test-RuleContract. It gets the settings of
-                that rule for the group of the PC, and the PC itself (one of
-                Get-ProgressRecordComputer). Every PC gets its own rule, so a rule can keep
-                its own memory
+                that rule for the group of the PC, the PC itself (one of
+                Get-ProgressRecordComputer), and for another PC its target (one of the
+                Targets of New-ComputerPoller). Every PC gets its own rule, so a rule can
+                keep its own memory
 
     .EXAMPLE
         Get-RuleDefinition | ForEach-Object { $_.Name }
@@ -18,4 +19,14 @@ function Get-RuleDefinition {
     [CmdletBinding()]
     [OutputType([hashtable])]
     param()
+
+    @{
+        Name = 'KeepAwake'
+        New  = {
+            param($Settings, $Computer, $Target)
+            $null = $Settings
+            if ($Computer.IsCentral) { New-KeepAwakeRule }
+            else { New-KeepAwakeRule -ActionQueue $Target.ActionQueue -ComputerName $Computer.Name }
+        }
+    }
 }

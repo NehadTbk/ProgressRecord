@@ -126,7 +126,7 @@ Describe 'Actions on other PCs' {
         Invoke-PollerRound -Poller $poller
         $a.Job.Command | Should -Be 'Open-ComputerSession'
         # It may have worked just before that
-        Get-TestLog | Should -Match 'Pause got no answer, the next read shows whether it worked'
+        Get-TestLog | Should -Match 'Pause got no answer, it may have worked'
         Get-TestLog | Should -Not -Match 'Pause failed'
     }
 
@@ -183,7 +183,7 @@ Describe 'Actions on other PCs' {
         $a.Abandoned | Should -Be $action
         $a.ActionQueue | Should -HaveCount 0
         $log = Get-TestLog
-        $log | Should -Match 'Pause got no answer, the next read shows whether it worked'
+        $log | Should -Match 'Pause got no answer, it may have worked'
         $log | Should -Match "Cancel dropped, the PC doesn't answer"
         $log | Should -Not -Match 'Could not connect'
 
@@ -249,6 +249,96 @@ Describe 'Actions on other PCs' {
         Get-TestLog | Should -Match 'Cancel dropped, the agent stops'
     }
 
+    It 'sends the action of a rule, without an id and quiet when asked (<Quiet>)' -ForEach @{ Quiet = $true }, @{ Quiet = $false } {
+        $a.ActionQueue.Enqueue(@{ Action = 'KeepAwake'; Id = ''; Source = 'Rule KeepAwake on PC-A'; Time = Get-Date; Started = $false; Quiet = $Quiet })
+        Invoke-PollerRound -Poller $poller
+        $a.Job.Parameters.Action | Should -Be 'KeepAwake'
+        Complete-TestJob -Target $a -Answer @{ Done = $true; Error = ''; Broken = $false }
+        Invoke-PollerRound -Poller $poller
+        [bool]([string](Get-TestLog) -match '\[Rule KeepAwake on PC-A\] KeepAwake done\r?\n') | Should -Be (-not $Quiet)
+        # The buttons of the download still work
+        $a.State.Actions | Should -Contain 'Pause'
+    }
+
+    It 'gives the action of a rule more time to be sent' {
+        $a.Broken = $true
+        $a.NextConnect = (Get-Date).AddMinutes(5)
+        $a.ActionQueue.Enqueue(@{ Action = 'LetSleep'; Id = ''; Source = 'Rule KeepAwake on PC-A'; Time = (Get-Date).AddSeconds(-55); Started = $false; WaitSeconds = 60 })
+        Invoke-PollerRound -Poller $poller
+        $a.ActionQueue | Should -HaveCount 1
+        $a.ActionQueue.Peek().Time = (Get-Date).AddSeconds(-61)
+        Invoke-PollerRound -Poller $poller
+        $a.ActionQueue | Should -HaveCount 0
+        Get-TestLog | Should -Match 'LetSleep dropped, it could not be sent within 60 seconds'
+    }
+
+    It 'drops an old press that waits behind the action of a rule, and keeps the order of the rest' {
+        $a.Broken = $true
+        $a.NextConnect = (Get-Date).AddMinutes(5)
+        $queue = $a.ActionQueue
+        foreach ($name in 'KeepAwake', 'Cancel', 'Pause', 'LetSleep') {
+            $isRule = $name -in 'KeepAwake', 'LetSleep'
+            $queue.Enqueue(@{ Action = $name; Id = $(if (-not $isRule) { 'job1' }); Source = 'Test'; Started = $false
+                    Time = (Get-Date).AddSeconds($(if ($name -eq 'Pause') { -2 } else { -20 })); WaitSeconds = $(if ($isRule) { 60 }) })
+        }
+        Invoke-PollerRound -Poller $poller
+        $a.ActionQueue.Action | Should -Be @('KeepAwake', 'Pause', 'LetSleep')
+        [object]::ReferenceEquals($a.ActionQueue, $queue) | Should -BeTrue
+        Get-TestLog | Should -Match 'Cancel dropped, it could not be sent within 10 seconds'
+    }
+
+    It 'logs the same error of a rule once, and says when it works again' {
+        $failed = @{}
+        foreach ($answer in 'busy', 'busy', '', '') {
+            $a.ActionQueue.Enqueue(@{ Action = 'KeepAwake'; Id = ''; Source = 'Rule KeepAwake on PC-A'; Time = Get-Date; Started = $false; Failed = $failed; Quiet = $true })
+            # The read that follows an action
+            if ($a.Job) { Complete-TestJob -Target $a -Answer (Get-TestSample) }
+            Invoke-PollerRound -Poller $poller
+            $a.Job.Command | Should -Be 'Invoke-ComputerAction'
+            Complete-TestJob -Target $a -Answer @{ Done = -not $answer; Error = $answer; Broken = $false }
+            Invoke-PollerRound -Poller $poller
+        }
+        [regex]::Matches((Get-TestLog), 'KeepAwake failed: busy') | Should -HaveCount 1
+        [regex]::Matches((Get-TestLog), 'KeepAwake done') | Should -HaveCount 1
+    }
+
+    Context 'the last action of a rule when the agent stops' {
+        BeforeEach {
+            foreach ($t in $a, $b) { $t.ActionQueue.Enqueue(@{ Action = 'LetSleep'; Id = ''; Source = "Rule KeepAwake on $($t.Name)"; Time = Get-Date; Started = $false; OnStop = $true }) }
+            $script:order = [System.Collections.Generic.List[string]]::new()
+            $script:hangs = ''
+            Mock Start-PollerJob {
+                $script:order.Add("$Command $($Parameters.PSSession)")
+                @{ Command = $Command; Handle = @{ IsCompleted = $Command -eq 'Close-ComputerSession' -or $Parameters.PSSession -ne $script:hangs }; Answer = @{ Done = $true }; Failure = '' }
+            }
+        }
+
+        It 'sends it before the connections are closed, and drops the button presses' {
+            Send-TestCommand -Target $a
+            Stop-ComputerPoller -Poller $poller -WaitMilliseconds 100
+            $script:order | Should -Be @('Invoke-ComputerAction pss PC-A', 'Invoke-ComputerAction pss PC-B', 'Close-ComputerSession pss PC-A', 'Close-ComputerSession pss PC-B')
+            Get-TestLog | Should -Match '\[Info\] \[Rule KeepAwake on PC-A\] LetSleep done'
+            Get-TestLog | Should -Match 'Pause dropped, the agent stops'
+        }
+
+        It 'still closes the connections when it can not be started' {
+            Mock Start-PollerJob { throw 'no runspace' } -ParameterFilter { $Command -eq 'Invoke-ComputerAction' }
+            Stop-ComputerPoller -Poller $poller -WaitMilliseconds 100
+            $script:order | Should -Be @('Close-ComputerSession pss PC-A', 'Close-ComputerSession pss PC-B')
+            Get-TestLog | Should -Match 'LetSleep failed: no runspace'
+        }
+
+        It 'does not wait longer for a PC that hangs, and does not close that connection' {
+            $script:hangs = 'pss PC-A'
+            $watch = [System.Diagnostics.Stopwatch]::StartNew()
+            Stop-ComputerPoller -Poller $poller -WaitMilliseconds 100 -ActionMilliseconds 200
+            $watch.Elapsed.TotalSeconds | Should -BeLessThan 5
+            $script:order | Should -Not -Contain 'Close-ComputerSession pss PC-A'
+            $script:order | Should -Contain 'Close-ComputerSession pss PC-B'
+            Get-TestLog | Should -Match '\[Warning\] \[Rule KeepAwake on PC-A\] LetSleep got no answer before the agent stopped'
+        }
+    }
+
     It 'does not stop an action that still runs when the agent stops' {
         Send-TestCommand -Target $a
         Invoke-PollerRound -Poller $poller
@@ -275,6 +365,15 @@ Describe 'Invoke-ComputerAction' {
         (Invoke-ComputerAction -PSSession 'pss' -Id 'job1' -Action Cancel).Done | Should -BeTrue
         Should -Invoke Get-BitsTransfer -Times 1 -Exactly -ParameterFilter { $AllUsers }
         Should -Invoke Remove-BitsTransfer -Times 1 -Exactly -ParameterFilter { $BitsJob.JobId -eq 'job1' }
+    }
+
+    It '<Action> runs the task function there with <Expected>' -ForEach @(
+        @{ Action = 'KeepAwake'; Expected = 'Start' }
+        @{ Action = 'LetSleep'; Expected = 'Stop' }
+    ) {
+        Mock Invoke-Command { } -RemoveParameterType Session
+        (Invoke-ComputerAction -PSSession 'pss' -Action $Action).Done | Should -BeTrue
+        Should -Invoke Invoke-Command -Times 1 -Exactly -ParameterFilter { "$ArgumentList" -eq $Expected -and "$ScriptBlock" -match 'ProgressRecord KeepAwake' }
     }
 
     It 'returns the error, and is broken only when the session is <State>' -ForEach @(

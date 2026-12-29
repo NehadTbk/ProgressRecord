@@ -92,7 +92,9 @@ Describe 'Test-RuleContract' {
     }
 }
 
-Describe 'Test-RuleContract with a countdown' {
+Describe 'Test-RuleContract with seconds' -ForEach 'Countdown', 'RepeatSeconds' {
+    BeforeAll { $part = $_ }
+
     It '<Result> <Value>' -ForEach @(
         @{ Result = 'accepts'; Value = 60; Valid = $true }
         @{ Result = 'accepts'; Value = [long]0; Valid = $true }
@@ -102,7 +104,18 @@ Describe 'Test-RuleContract with a countdown' {
         @{ Result = 'refuses'; Value = '60'; Valid = $false }
     ) {
         $rule = Get-ValidRule
-        $rule.Countdown = $Value
+        $rule[$part] = $Value
+        Test-RuleContract -Rule $rule -WarningAction SilentlyContinue | Should -Be $Valid
+    }
+}
+
+Describe 'Test-RuleContract with ActWhenUnread' {
+    It 'is <Valid> for <Value>' -ForEach @(
+        @{ Value = $true; Valid = $true }
+        @{ Value = 'yes'; Valid = $false }
+    ) {
+        $rule = Get-ValidRule
+        $rule.ActWhenUnread = $Value
         Test-RuleContract -Rule $rule -WarningAction SilentlyContinue | Should -Be $Valid
     }
 }

@@ -17,8 +17,13 @@ function New-ComputerPoller {
           - Abandoned               work that hung and was left behind, or old connections
                                     that are being closed, one at most
           - ToClose                 the old connections that still have to be closed
-          - ActionQueue             the button presses for this PC that are not finished, the
-                                    first one can be running
+          - ActionQueue             the button presses and rule actions for this PC that are not
+                                    finished, the first one can be running. With OnStop it is
+                                    still sent when the agent stops, with Quiet it isn't
+                                    logged when it is done. WaitSeconds is how long it may
+                                    wait before it is dropped, 10 without it. Failed is a
+                                    hashtable that remembers the last error, so the same one
+                                    is logged once
           - Status                  online, offline or lost (Update-ComputerStatus)
           - Broken                  true when the PC has to be connected again
           - FirstRead               true until the first answer after connecting

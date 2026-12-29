@@ -77,7 +77,9 @@ Do these steps on the central PC, in PowerShell 7 (`pwsh`), from the repo folder
 - Restart the agent after a change in the config. With a mistake in the config, the agent says what is wrong and uses the last valid config. If there is none, it doesn't start.
 - The log is in `%LOCALAPPDATA%\ProgressRecord\logs`, one file per day. Look there first when something doesn't work.
 - Without administrator rights you only see your own downloads on this PC. Start PowerShell as administrator to see those of all users.
-- The rules in the config, like `ShutdownWhenDone`, are checked but don't do anything yet.
+- `KeepAwake` works: a PC doesn't go to sleep by itself while it downloads. The central PC also stays awake while another PC downloads. The screen can still turn off, and you can still put a PC to sleep yourself. A download that is paused, or that gets no new data for 15 minutes, doesn't keep a PC awake.
+- On another PC, `KeepAwake` uses a scheduled task named `ProgressRecord KeepAwake`. The agent removes it when the download is done. If the agent is gone, the PC can go to sleep again after 15 minutes at most.
+- The other rules in the config, like `ShutdownWhenDone`, are checked but don't do anything yet.
 - `Get-Help Start-ProgressRecord -Full` shows all options.
 
 ## Project structure

@@ -495,6 +495,8 @@ Describe 'The rules in the agent' {
 
 Describe 'Start-ProgressRecord' {
     BeforeEach {
+        # Their own tests are above, and a test must not keep the PC awake
+        Mock Get-RuleDefinition { }
         $script:ProgressRecordLogFolder = Join-Path $TestDrive ([guid]::NewGuid())
         $script:display = Get-TestDisplay
         Mock Read-ProgressRecordConfig { Get-TestConfig }
