@@ -54,6 +54,7 @@ BeforeAll {
             BytesTransferred = $Bytes
             BytesTotal       = $Total
             Owner            = 'CARAXES\nehad'
+            Drive            = 'C:'
         }
     }
 }
@@ -67,6 +68,12 @@ Describe 'Get-BitsJobInfo' {
         $info.BytesTransferred | Should -Be 250
         $info.BytesTotal | Should -Be 1000
         $info.FileName | Should -Be 'PR-test-1GB.dat'
+        $info.Drive | Should -BeExactly 'C:'
+    }
+
+    It 'gives no drive for a folder on the network' {
+        Mock Get-BitsTransfer { Get-FakeBitsJob -LocalName '\\nas\share\a.dat' }
+        (Get-BitsJobInfo).Drive | Should -BeNullOrEmpty
     }
 
     It 'turns the largest UInt64 into an unknown size' {
@@ -101,6 +108,7 @@ Describe 'ConvertTo-BitsProgressItem' {
         $item.Source | Should -Be 'Bits'
         $item.Id | Should -Be 'job1'
         $item.Owner | Should -Be 'CARAXES\nehad'
+        $item.Drive | Should -Be 'C:'
     }
 
     It 'treats Connecting without bytes as waiting' {

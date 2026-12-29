@@ -33,7 +33,7 @@ BeforeAll {
 
 Describe 'ConvertTo-ProgressRecordLine' {
     It 'builds the exact line for a known state' {
-        $expected = '{"net":133.9,"peak":140.1,"disk":29.2,"dlDone":399.5,"dlTotal":1740.0,"install":-1,"eta":80,"status":"downloading","name":"PR-test","id":"job1","actions":["Pause","Cancel"],"dryRun":false,"pc":"Central-PC","pcs":[{"name":"Central-PC","group":"Main","status":"downloading","net":133.9,"dlDone":399.5,"dlTotal":1740.0,"eta":80}]}'
+        $expected = '{"net":133.9,"peak":140.1,"disk":29.2,"dlDone":399.5,"dlTotal":1740.0,"install":-1,"eta":80,"status":"downloading","name":"PR-test","id":"job1","actions":["Pause","Cancel"],"dryRun":false,"notice":"","pc":"Central-PC","pcs":[{"name":"Central-PC","group":"Main","status":"downloading","net":133.9,"dlDone":399.5,"dlTotal":1740.0,"eta":80,"notice":""}]}'
         ConvertTo-ProgressRecordLine -Computers (Get-TestComputer) | Should -BeExactly $expected
     }
 
@@ -83,7 +83,7 @@ Describe 'ConvertTo-ProgressRecordLine' {
 
     It 'always has the keys in the same order' {
         $keys = (ConvertTo-ProgressRecordLine -Computers (Get-TestComputer) | ConvertFrom-Json).PSObject.Properties.Name
-        $keys | Should -Be @('net', 'peak', 'disk', 'dlDone', 'dlTotal', 'install', 'eta', 'status', 'name', 'id', 'actions', 'dryRun', 'pc', 'pcs')
+        $keys | Should -Be @('net', 'peak', 'disk', 'dlDone', 'dlTotal', 'install', 'eta', 'status', 'name', 'id', 'actions', 'dryRun', 'notice', 'pc', 'pcs')
     }
 
     Context 'several PCs' {
@@ -105,9 +105,16 @@ Describe 'ConvertTo-ProgressRecordLine' {
             $line = ConvertTo-ProgressRecordLine -Computers $computers | ConvertFrom-Json
             $line.pcs.name | Should -Be @('Central-PC', 'PC-B', 'PC-A')
             $line.pcs.status | Should -Be @('downloading', 'paused', 'offline')
-            $line.pcs[1].PSObject.Properties.Name | Should -Be @('name', 'group', 'status', 'net', 'dlDone', 'dlTotal', 'eta')
+            $line.pcs[1].PSObject.Properties.Name | Should -Be @('name', 'group', 'status', 'net', 'dlDone', 'dlTotal', 'eta', 'notice')
             $line.pcs[2].dlDone | Should -Be -1
             $line.pcs[2].eta | Should -Be -1
+        }
+
+        It 'gives the notices of every PC, and those of the chosen one in the details' {
+            $computers[1].State.Notices = @('Low disk space on C: 4.2 GB free', 'Second')
+            $line = ConvertTo-ProgressRecordLine -Computers $computers -Selected 'PC-B' | ConvertFrom-Json
+            $line.notice | Should -Be 'Low disk space on C: 4.2 GB free, Second'
+            $line.pcs.notice | Should -Be @('', 'Low disk space on C: 4.2 GB free, Second', '')
         }
 
         It 'gives the details of the chosen PC' {

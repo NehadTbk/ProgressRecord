@@ -107,6 +107,23 @@ Describe 'Rule engine' {
             $engine = New-RuleEngine -Computers @(Get-TestComputer)
         }
 
+        It 'puts the notices of the rules in the state, also when the condition is false' {
+            $script:definitions = @(
+                Get-TestDefinition -Extra @{ Notice = { 'one' } }
+                Get-TestDefinition -Name 'LowDiskSpace' -Extra @{ Notice = { } }
+                Get-TestDefinition -Name 'PauseOnGameOrCall' -Extra @{ Notice = { 'two' } }
+            )
+            $on = @{ Enabled = $true }
+            $engine = New-RuleEngine -Computers @(Get-TestComputer -Rules @{ KeepAwake = $on; LowDiskSpace = $on; PauseOnGameOrCall = $on })
+            $read = Get-TestRead -Want $false
+            Step-Round 0 $read
+            $read.State.Notices | Should -Be @('one', 'two')
+            # An old notice of a PC that doesn't answer would look like a new one
+            $read.State.Status = 'offline'
+            Step-Round 1 $read
+            $read.State.Notices | Should -HaveCount 0
+        }
+
         It 'runs the action once when the condition becomes true, and Revert once when it stops' {
             Step-Round 0 (Get-TestRead -Want $false)
             $calls | Should -HaveCount 0

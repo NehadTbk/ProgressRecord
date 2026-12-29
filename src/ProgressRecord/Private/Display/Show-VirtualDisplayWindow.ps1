@@ -42,7 +42,7 @@ function Show-VirtualDisplayWindow {
 
         $form = [System.Windows.Forms.Form]::new()
         $form.Text = $Sync.Title
-        $form.ClientSize = [System.Drawing.Size]::new(480, 404)
+        $form.ClientSize = [System.Drawing.Size]::new(480, 430)
         $form.FormBorderStyle = 'FixedSingle'
         $form.MaximizeBox = $false
         $form.StartPosition = 'CenterScreen'
@@ -65,7 +65,7 @@ function Show-VirtualDisplayWindow {
         $script:detailPanel = [System.Windows.Forms.Panel]::new()
         foreach ($panel in $script:overviewPanel, $script:detailPanel) {
             $panel.Location = [System.Drawing.Point]::new(0, 44)
-            $panel.Size = [System.Drawing.Size]::new(480, 360)
+            $panel.Size = [System.Drawing.Size]::new(480, 386)
             $form.Controls.Add($panel)
         }
         # More PCs than fit get a scroll bar
@@ -154,6 +154,10 @@ function Show-VirtualDisplayWindow {
         $script:cancelButton.Add_Click({ $script:sync.Commands.Enqueue("CANCEL $($script:shownId)") })
         $script:detailPanel.Controls.Add($script:cancelButton)
 
+        # Under the graph, a warning of a rule can be a long text
+        $script:noticeLabel = Add-FormLabel 12 352 456 $null
+        $script:noticeLabel.ForeColor = [System.Drawing.Color]::Firebrick
+
         $script:form = $form
         $script:showView = {
             param($view)
@@ -169,6 +173,7 @@ function Show-VirtualDisplayWindow {
             $script:installBar.Value = [math]::Max(0, $view.InstallPercent)
             $script:installLabel.Text = $view.InstallText
             $script:etaLabel.Text = $view.EtaText
+            $script:noticeLabel.Text = $view.NoticeText
             $script:pauseButton.Visible = $view.ShowPause -or $view.ShowResume
             $script:pauseButton.Text = if ($view.ShowResume) { 'Resume' } else { 'Pause' }
             $script:cancelButton.Visible = $view.ShowCancel
@@ -211,7 +216,10 @@ function Show-VirtualDisplayWindow {
                 Net      = Add-FormLabel 8 48 110 $null $panel
                 Download = Add-FormLabel 118 48 160 $null $panel
                 Eta      = Add-FormLabel 282 48 144 $null $panel
+                Notice   = Add-FormLabel 8 48 418 $null $panel
             }
+            $row.Notice.ForeColor = [System.Drawing.Color]::Firebrick
+            $row.Notice.Visible = $false
             $row.Name.Text = $Pc
             $row.Status.TextAlign = 'TopRight'
             $row.Eta.TextAlign = 'TopRight'
@@ -245,6 +253,10 @@ function Show-VirtualDisplayWindow {
                 $row.Net.Text = $computer.NetText
                 $row.Download.Text = $computer.DownloadText
                 $row.Eta.Text = $computer.EtaText
+                # There is only room for one of the two, and a warning is more important
+                $row.Notice.Text = $computer.NoticeText
+                $row.Notice.Visible = $computer.NoticeText -ne ''
+                foreach ($label in $row.Net, $row.Download, $row.Eta) { $label.Visible = $computer.NoticeText -eq '' }
             }
         }
 

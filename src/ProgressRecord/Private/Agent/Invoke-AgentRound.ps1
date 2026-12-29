@@ -9,7 +9,8 @@ function Invoke-AgentRound {
         1. Takes a sample of the network and disk speed.
         2. Asks every adapter for its downloads.
         3. Builds the state and looks at the rules of every PC (Invoke-RuleRound). When
-           PauseOnGameOrCall is on, it first checks for a game or call (Get-UserActivity).
+           PauseOnGameOrCall is on, it first checks for a game or call (Get-UserActivity). With
+           LowDiskSpace on, it reads the free space of the drives in use (Update-FreeSpace).
         4. Builds the JSON line, with the last state of the other PCs, and sends it to the
            display.
         5. Handles the buttons pressed on the display since the last round
@@ -92,6 +93,10 @@ function Invoke-AgentRound {
     $null = Invoke-Safely -Source 'Agent' -ScriptBlock { Update-Collector -Collector $Collector }
 
     $read = Read-AdapterProgress -Adapters $Adapters
+
+    if ($RuleEngine -and $Computer.Rules.LowDiskSpace.Enabled) {
+        $null = Invoke-Safely -Source 'Agent' -ScriptBlock { Update-FreeSpace -Collector $Collector -Items $read.Items }
+    }
 
     # Without a state this PC shows as offline, without buttons
     $state = Invoke-Safely -Source 'Agent' -ScriptBlock {

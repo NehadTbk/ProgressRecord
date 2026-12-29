@@ -27,6 +27,8 @@ function Invoke-RuleRound {
 
         In a dry run the same happens, but actions are only logged, also once.
 
+        The notices of the rules go in Notices of the state, for the display. Also in a dry run.
+
     .PARAMETER Engine
         The rules from New-RuleEngine.
 
@@ -79,6 +81,7 @@ function Invoke-RuleRound {
 
     foreach ($computer in $Engine.Computers) {
         $state = $computer.State
+        $notices = [System.Collections.Generic.List[string]]::new()
         foreach ($entry in $computer.Rules) {
             $rule = $entry.Rule
             $source = "Rule $($rule.Name)"
@@ -103,6 +106,10 @@ function Invoke-RuleRound {
                     }
                     # A list would always count as true, also @($false, $false)
                     if ($answer -isnot [bool]) { throw 'it must return $true or $false' }
+                    if ($rule.Notice) {
+                        $text = [string](& $rule.Notice)
+                        if ($text) { $notices.Add($text) }
+                    }
                     $entry.Problem = $null
                 }
                 catch {
@@ -160,5 +167,6 @@ function Invoke-RuleRound {
                 if ($entry.Undo) { $entry.NextTry = $Now.AddSeconds($retrySeconds) }
             }
         }
+        if ($state) { $state.Notices = $notices.ToArray() }
     }
 }

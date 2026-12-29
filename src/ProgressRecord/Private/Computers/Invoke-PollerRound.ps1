@@ -246,6 +246,7 @@ function Invoke-PollerRound {
                 PSSession      = $target.PSSession
                 Sources        = $Poller.Sources
                 ExcludeAdapter = $target.Collector.ExcludeAdapter
+                Drives         = @(if ($target.WatchSpace) { Get-DriveToCheck -Collector $target.Collector -Items $target.Items })
             }
             $target.JobStarted = $now
             $target.LateLogged = $false

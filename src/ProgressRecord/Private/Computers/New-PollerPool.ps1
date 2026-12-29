@@ -45,6 +45,7 @@ function New-PollerPool {
         'Read-ComputerSample'          = ${function:Read-ComputerSample}
         'Get-NetworkBytesPerSecond'    = ${function:Get-NetworkBytesPerSecond}
         'Get-DiskWriteBytesPerSecond'  = ${function:Get-DiskWriteBytesPerSecond}
+        'Get-DriveFreeSpace'           = ${function:Get-DriveFreeSpace}
         'Get-BackgroundAnswer'         = ${function:Get-BackgroundAnswer}
         'Get-DeliveryOptimizationInfo' = ${function:Get-DeliveryOptimizationInfo}
         'Invoke-ComputerAction'        = ${function:Invoke-ComputerAction}

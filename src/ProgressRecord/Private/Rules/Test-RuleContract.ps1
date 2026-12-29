@@ -26,6 +26,9 @@ function Test-RuleContract {
                          its PC can't be read. Its condition must then look at Unread in the
                          state. Without it such a rule waits
 
+        - Notice         optional, a script block that returns a text for the display, or
+                         nothing. It is asked after the condition, also when that is false
+
         The condition only looks at the state it gets and never reads BITS, the disk or
         anything else itself. That keeps every rule testable with a fake state.
 
@@ -71,8 +74,10 @@ function Test-RuleContract {
         }
     }
 
-    if ($Rule.Contains('Revert') -and $Rule['Revert'] -isnot [scriptblock]) {
-        $problems.Add('Revert must be a script block when it is given')
+    foreach ($part in 'Revert', 'Notice') {
+        if ($Rule.Contains($part) -and $Rule[$part] -isnot [scriptblock]) {
+            $problems.Add("$part must be a script block when it is given")
+        }
     }
 
     foreach ($part in 'Countdown', 'RepeatSeconds') {

@@ -17,6 +17,10 @@ function New-Collector {
                           time left (Add-DownloadSample)
         - Finished        the downloads that are done, the last one that finished first
                           (New-AgentState)
+        - FreeSpace       per drive that is downloaded to its free Bytes ($null when it
+                          could not be read) and the Time of that read, only when the rule
+                          LowDiskSpace is on
+        - Pauses          the downloads that rules paused on this PC (Update-PauseMemory)
         - Peak            highest network speed since the start, in Mbps
         - NetMbps         network speed of the last sample, in Mbps
         - DiskMBps        disk write speed of the last sample, in MB/s
@@ -64,6 +68,8 @@ function New-Collector {
         ExcludeAdapter = $ExcludeAdapter
         Downloads      = @{}
         Finished       = @()
+        FreeSpace      = @{}
+        Pauses         = @{ Paused = @{}; LeftAlone = @{} }
         Peak           = 0.0
         NetMbps        = 0.0
         DiskMBps       = 0.0

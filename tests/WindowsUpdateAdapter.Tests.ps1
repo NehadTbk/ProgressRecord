@@ -39,6 +39,7 @@ Describe 'Get-DeliveryOptimizationInfo' {
     }
 
     It 'only returns the files of Windows Update, as plain values' {
+        (Get-DeliveryOptimizationInfo).Drive | Should -Be $env:SystemDrive
         $files = (Get-DeliveryOptimizationInfo).Files
         $files | Should -HaveCount 1
         $files[0].FileId | Should -Be 'a'

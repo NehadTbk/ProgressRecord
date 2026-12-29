@@ -679,7 +679,8 @@ Describe 'Read-ComputerSample' {
         $sample.Sources.Bits.Slow | Should -BeFalse
         $sample.Sources.WindowsUpdate.Slow | Should -BeTrue
         $sample.Errors | Should -HaveCount 0
-        $sample.Pending | Should -HaveCount 0
+        $sample.FreeSpace.Count | Should -Be 0
+        $sample.Pending | Should -Be 'free space'
         Should -Invoke Invoke-Command -Times 1 -Exactly -ParameterFilter { $ArgumentList -and $ArgumentList[0] -eq 'WindowsUpdate' -and $ArgumentList[1] -eq 'read updates' }
     }
 
@@ -707,7 +708,25 @@ Describe 'Read-ComputerSample' {
         $sample = Read-ComputerSample @connection
         $sample.Sources.Keys | Should -Be 'Bits'
         $sample.Errors | Should -HaveCount 0
-        $sample.Pending | Should -Be 'Windows Update'
+        $sample.Pending | Should -Be @('free space', 'Windows Update')
+    }
+
+    It 'reads the free space of the asked drives only' {
+        Mock Get-DriveFreeSpace { @{ 'C:' = 5GB } }
+        $sample = Read-ComputerSample @connection -Drives 'C:'
+        $sample.FreeSpace['C:'] | Should -Be 5GB
+        $sample.Pending | Should -HaveCount 0
+        Should -Invoke Get-DriveFreeSpace -Times 1 -Exactly -ParameterFilter { $Drives -eq 'C:' -and $CimSession -eq 'cim' }
+    }
+
+    It 'still returns the rest when the free space can not be read' {
+        Mock Get-DriveFreeSpace { throw 'no disk' }
+        $sample = Read-ComputerSample @connection -Drives 'C:', 'D:'
+        $sample.FreeSpace.Keys | Sort-Object | Should -Be @('C:', 'D:')
+        $sample.FreeSpace['C:'] | Should -Be $null
+        $sample.Errors | Should -Be 'free space: no disk'
+        $sample.Sources.Bits.Data | Should -HaveCount 1
+        $sample.Broken | Should -BeFalse
     }
 
     It 'passes on why the slow read failed, and still counts as answered' {

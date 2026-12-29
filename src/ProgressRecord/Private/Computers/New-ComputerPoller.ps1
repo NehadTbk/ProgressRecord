@@ -11,6 +11,8 @@ function New-ComputerPoller {
         - Sources  the download sources that are read on the other PCs (Get-DownloadSource)
         - Targets  one hashtable per other PC:
           - Name, Group, IntervalSeconds  from the config
+          - WatchSpace              true when the rule LowDiskSpace is on for this PC, then the
+                                    free space is read too
           - CimSession, PSSession   the connections, $null until they are open
           - Job, JobStarted         the work that runs in the background now, one at most
           - LateLogged              true when that job was already logged as late
@@ -82,6 +84,7 @@ function New-ComputerPoller {
                     Name            = $computer.Name
                     Group           = $computer.Group
                     IntervalSeconds = $computer.IntervalSeconds
+                    WatchSpace      = [bool]$computer.Rules.LowDiskSpace.Enabled
                     CimSession      = $null
                     PSSession       = $null
                     Job             = $null

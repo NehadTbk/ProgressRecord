@@ -76,6 +76,14 @@ Describe 'Test-RuleContract' {
             $warnings -join "`n" | Should -Match 'Action must be a script block'
         }
 
+        It 'refuses a Notice that is not a script block' {
+            $rule = Get-ValidRule
+            $rule.Notice = 'text'
+            Test-RuleContract -Rule $rule -WarningAction SilentlyContinue | Should -BeFalse
+            $rule.Notice = { 'text' }
+            Test-RuleContract -Rule $rule | Should -BeTrue
+        }
+
         It 'refuses a Revert that is not a script block' {
             $rule = Get-ValidRule
             $rule.Revert = $null

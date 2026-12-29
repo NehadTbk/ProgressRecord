@@ -318,18 +318,19 @@ Describe 'New-PauseOnGameOrCallRule' {
         $script:calls | Should -Be @('Pause a')
     }
 
-    It 'pauses the others when one fails, and tries that one again after a minute' {
+    It 'pauses the others when one fails, and leaves that one alone until the game is over' {
         Add-TestJob 'a'
         Add-TestJob 'b'
         $script:broken = @('a')
-        foreach ($second in 1..60) { Step-Round $second -Game 't6zm' }
+        foreach ($second in 1..125) { Step-Round $second -Game 't6zm' }
         $script:calls | Should -Be @('Pause a', 'Pause b')
-        foreach ($second in 61..125) { Step-Round $second -Game 't6zm' }
-        $script:calls | Should -Be @('Pause a', 'Pause b', 'Pause a', 'Pause a')
-        [regex]::Matches((Get-TestLog), "file-a can't be paused: access denied") | Should -HaveCount 1
+        [regex]::Matches((Get-TestLog), 'Pause of file-a failed: access denied') | Should -HaveCount 1
         # It was never paused, so only the other one is resumed
         foreach ($second in 126..160) { Step-Round $second }
-        $script:calls[-1] | Should -Be 'Resume b'
+        $script:calls | Should -Be @('Pause a', 'Pause b', 'Resume b')
+        # The next game tries it again
+        Step-Round 161 -Game 't6zm'
+        $script:calls[3, 4] | Sort-Object | Should -Be @('Pause a', 'Pause b')
     }
 
     It 'tries a resume that failed again after a minute' {

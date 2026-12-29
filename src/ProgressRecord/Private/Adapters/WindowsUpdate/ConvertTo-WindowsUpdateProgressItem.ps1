@@ -141,5 +141,5 @@ function ConvertTo-WindowsUpdateProgressItem {
         $status = if ($update.Bytes -gt $samples[0].Bytes) { 'Downloading' } else { 'Waiting' }
     }
 
-    New-ProgressItem -Id 'WindowsUpdate' -Source 'WindowsUpdate' -Name 'Windows Update' -Status $status -BytesDone $update.Bytes -Speed $speed -IsDone $update.Done
+    New-ProgressItem -Id 'WindowsUpdate' -Source 'WindowsUpdate' -Name 'Windows Update' -Status $status -BytesDone $update.Bytes -Speed $speed -IsDone $update.Done -Drive $Info.Drive
 }

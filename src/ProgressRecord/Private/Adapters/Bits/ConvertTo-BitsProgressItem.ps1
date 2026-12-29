@@ -96,6 +96,7 @@ function ConvertTo-BitsProgressItem {
         Speed     = $speed
         IsDone    = $status -eq 'Done'
         Owner     = $Job.Owner
+        Drive     = $Job.Drive
     }
     if ($name) { $item.Name = $name }
     if ($null -ne $Job.BytesTotal) { $item.BytesTotal = $Job.BytesTotal }

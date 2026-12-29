@@ -81,7 +81,9 @@ Do these steps on the central PC, in PowerShell 7 (`pwsh`), from the repo folder
 - On another PC, `KeepAwake` uses a scheduled task named `ProgressRecord KeepAwake`. The agent removes it when the download is done. If the agent is gone, the PC can go to sleep again after 15 minutes at most.
 - `PauseOnGameOrCall` works on the central PC: your running BITS downloads are paused while you play a game or are in a call, and resumed 30 seconds after it. What you paused yourself stays paused, and what you resume during a game is left alone until that game is over. If the agent crashes, press Resume yourself.
 - A game is one that runs in Steam, or a program in `GameProcesses`. Put things in Steam that are not a game in `IgnoreSteamAppIds`. A call is any program that uses your microphone, also when you are muted. Put programs that use it without a call, like a recorder, in `IgnoreMicProcesses`.
-- The other rules in the config, `ShutdownWhenDone` and `LowDiskSpace`, are checked but don't do anything yet.
+- `LowDiskSpace` works on every PC: when a drive has less free space than `MinFreeGB` while something downloads to it, you get a warning on the display and in the log, and the BITS downloads to that drive are paused. They go on when there is 2 GB more free than that. On the central PC only your own downloads are paused, and Steam and Windows Update only give the warning. That also goes for a download on another PC that Windows doesn't let the agent pause, like one of SYSTEM.
+- Pausing doesn't free any space, because BITS takes the full size of a file at the start. Make space, press Resume to go on anyway, or press Cancel to get the space back.
+- `ShutdownWhenDone` in the config is checked but doesn't do anything yet.
 - `Get-Help Start-ProgressRecord -Full` shows all options.
 
 ## Project structure

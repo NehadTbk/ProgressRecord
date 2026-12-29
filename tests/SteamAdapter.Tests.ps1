@@ -317,6 +317,7 @@ Describe 'Get-SteamDownloadInfo' {
         $app.UpdateResult | Should -Be 4
         $app.BytesToStage | Should -Be 5000000000
         $app.BytesStaged | Should -Be 3000000000
+        $app.Drive | Should -Be (Split-Path -Path $steam -Qualifier)
     }
 
     It 'has no process when Steam is closed' {

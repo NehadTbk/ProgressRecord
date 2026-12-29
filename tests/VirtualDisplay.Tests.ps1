@@ -54,6 +54,14 @@ Describe 'Get-VirtualDisplayView' {
         (Get-VirtualDisplayView -Line (Get-TestLine -Change @{ eta = -1 })).EtaText | Should -Be 'Time left unknown'
     }
 
+    It 'shows the notice, in the details and in the overview' {
+        $rows = @(@{ name = 'PC-A'; status = 'idle'; net = 0; notice = 'Low disk space on C: 4.2 GB free' }, @{ name = 'PC-B'; status = 'idle'; net = 0; notice = '' })
+        $view = Get-VirtualDisplayView -Line (Get-TestLine -Change @{ notice = 'Low disk space on D: 1.0 GB free'; pcs = $rows })
+        $view.NoticeText | Should -Be 'Low disk space on D: 1.0 GB free'
+        $view.Computers.NoticeText | Should -Be @('Low disk space on C: 4.2 GB free', '')
+        (Get-VirtualDisplayView -Line (Get-TestLine)).NoticeText | Should -BeExactly ''
+    }
+
     It 'counts the total hours for a time over a day' {
         (Get-VirtualDisplayView -Line (Get-TestLine -Change @{ eta = 90061 })).EtaText | Should -Be '25:01:01 left'
     }

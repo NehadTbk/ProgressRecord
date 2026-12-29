@@ -33,9 +33,12 @@ function Get-BitsJobInfo {
         }
 
         $fileName = $null
+        $drive = $null
         $firstFile = @($job.FileList) | Select-Object -First 1
         if ($firstFile -and $firstFile.LocalName) {
             $fileName = Split-Path -Path $firstFile.LocalName -Leaf
+            # A folder on the network has no drive
+            if ($firstFile.LocalName -match '^[A-Za-z]:') { $drive = $Matches[0].ToUpperInvariant() }
         }
 
         [pscustomobject]@{
@@ -46,6 +49,7 @@ function Get-BitsJobInfo {
             BytesTransferred = [long]$job.BytesTransferred
             BytesTotal       = $total
             Owner            = [string]$job.OwnerAccount
+            Drive            = $drive
         }
     }
 }

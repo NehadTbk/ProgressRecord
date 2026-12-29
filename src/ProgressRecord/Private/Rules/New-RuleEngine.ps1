@@ -29,8 +29,9 @@ function New-RuleEngine {
         The PCs from Get-ProgressRecordComputer.
 
     .PARAMETER Targets
-        What a rule needs to do something on a PC: hashtables with Name and Adapters. For the
-        other PCs these are the Targets of New-ComputerPoller.
+        What a rule needs to do something on a PC: hashtables with Name, Adapters
+        and Collector. For the other PCs these are the Targets of New-ComputerPoller. Without a
+        Collector the rules keep their own memory of the paused downloads.
 
     .EXAMPLE
         $engine = New-RuleEngine -Computers $computers
@@ -54,13 +55,14 @@ function New-RuleEngine {
         LastRound = $null
         Computers = @(foreach ($computer in $Computers) {
                 $target = $Targets | Where-Object { $_.Name -eq $computer.Name } | Select-Object -First 1
+                $pauses = if ($target.Collector.Pauses) { $target.Collector.Pauses } else { @{ Paused = @{}; LeftAlone = @{} } }
                 $rules = foreach ($definition in $definitions) {
                     $settings = $computer.Rules.($definition.Name)
                     if (-not $settings.Enabled) { continue }
 
                     $source = "Rule $($definition.Name)"
                     if (-not $computer.IsCentral) { $source += " on $($computer.Name)" }
-                    $rule = Invoke-Safely -Source $source -ScriptBlock { & $definition.New $settings $computer $target }
+                    $rule = Invoke-Safely -Source $source -ScriptBlock { & $definition.New $settings $computer $target $pauses }
                     # Nothing came back: that was logged already
                     if ($null -eq $rule) { continue }
                     if (-not (Test-RuleContract -Rule $rule)) {

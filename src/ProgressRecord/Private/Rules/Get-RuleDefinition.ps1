@@ -11,8 +11,9 @@ function Get-RuleDefinition {
                 that rule for the group of the PC, the PC itself (one of
                 Get-ProgressRecordComputer) and its target: a hashtable with its Adapters,
                 for another PC one of the Targets of New-ComputerPoller. Every PC gets its own
-                rule, so a rule can keep its own memory. A rule that doesn't work on that PC
-                logs that and returns nothing
+                rule, so a rule can keep its own memory. The last argument is the memory of
+                the paused downloads (Update-PauseMemory), shared by the rules of that PC. A
+                rule that doesn't work on that PC logs that and returns nothing
 
     .EXAMPLE
         Get-RuleDefinition | ForEach-Object { $_.Name }
@@ -31,11 +32,19 @@ function Get-RuleDefinition {
         }
     }
     @{
+        Name = 'LowDiskSpace'
+        New  = {
+            param($Settings, $Computer, $Target, $Pauses)
+            $name = if (-not $Computer.IsCentral) { $Computer.Name }
+            New-LowDiskSpaceRule -MinFreeGB $Settings.MinFreeGB -Adapters $Target.Adapters -Pauses $Pauses -ComputerName $name
+        }
+    }
+    @{
         Name = 'PauseOnGameOrCall'
         New  = {
-            param($Settings, $Computer, $Target)
+            param($Settings, $Computer, $Target, $Pauses)
             $null = $Settings
-            if ($Computer.IsCentral) { New-PauseOnGameOrCallRule -Adapters $Target.Adapters }
+            if ($Computer.IsCentral) { New-PauseOnGameOrCallRule -Adapters $Target.Adapters -Pauses $Pauses }
             else { Write-ProgressRecordLog -Level Warning -Source "Rule PauseOnGameOrCall on $($Computer.Name)" -Message 'Ignored, this rule only works on the central PC' }
         }
     }

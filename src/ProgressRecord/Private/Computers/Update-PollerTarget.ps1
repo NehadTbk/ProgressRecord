@@ -4,7 +4,7 @@ function Update-PollerTarget {
         Works one new sample of another PC into its speeds, downloads and state.
 
     .DESCRIPTION
-        Adds the speeds to the collector of the PC, gives each answer to its adapter and
+        Adds the speeds and the free space to the collector of the PC, gives each answer to its adapter and
         builds its state, the same way as for the central PC. When a source could not be
         read, its downloads of the last time stay.
 
@@ -71,6 +71,10 @@ function Update-PollerTarget {
     $Target.Failing = $failing
 
     Add-CollectorSample -Collector $Target.Collector -NetBytes $Sample.NetBytes -DiskBytes $Sample.DiskBytes
+
+    foreach ($drive in $Sample.FreeSpace.Keys) {
+        $Target.Collector.FreeSpace[$drive] = @{ Bytes = $Sample.FreeSpace[$drive]; Time = [datetime]::UtcNow }
+    }
 
     foreach ($name in $Sample.Sources.Keys) {
         $answer = $Sample.Sources[$name]

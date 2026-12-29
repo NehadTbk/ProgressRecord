@@ -17,16 +17,19 @@ function New-PauseOnGameOrCallRule {
     .PARAMETER Adapters
         The adapters of this PC.
 
+    .PARAMETER Pauses
+        The memory of the paused downloads, shared by the rules of this PC (Update-PauseMemory).
+
     .PARAMETER Owner
         Whose downloads to pause. The default is the user that runs the agent.
 
     .EXAMPLE
-        $rule = New-PauseOnGameOrCallRule -Adapters $adapters
+        $rule = New-PauseOnGameOrCallRule -Adapters $adapters -Pauses $pauses
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
         Justification = 'Only builds the rule in memory, its actions run through Invoke-RuleAction')]
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Owner',
-        Justification = 'Used in the script block of the condition')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '',
+        Justification = 'Used in the script blocks of the rule')]
     [CmdletBinding()]
     [OutputType([hashtable])]
     param(
@@ -35,19 +38,18 @@ function New-PauseOnGameOrCallRule {
         [AllowEmptyCollection()]
         [object[]]$Adapters,
 
+        [Parameter(Mandatory)]
+        [System.Collections.IDictionary]$Pauses,
+
         [string]$Owner = [Security.Principal.WindowsIdentity]::GetCurrent().Name
     )
 
-    $source = 'Rule PauseOnGameOrCall'
-    $able = @{}
-    foreach ($adapter in $Adapters) {
-        if ($adapter -and 'Pause' -in $adapter.Supports -and 'Resume' -in $adapter.Supports) { $able[$adapter.Name] = $adapter }
-    }
-
-    $memory = @{ Paused = @{}; LeftAlone = @{}; ToPause = @() }
+    $able = Get-PausableAdapter -Adapters $Adapters
+    $call = @{ Rule = 'PauseOnGameOrCall'; Memory = $Pauses; Adapters = $able; Source = 'Rule PauseOnGameOrCall' }
+    $memory = @{ Hold = @() }
     # A closure (GetNewClosure) cannot see the module's private functions by name
     $test = ${function:Test-PauseNeeded}
-    $log = ${function:Write-ProgressRecordLog}
+    $pause = ${function:Invoke-DownloadPause}
 
     @{
         Name          = 'PauseOnGameOrCall'
@@ -58,35 +60,13 @@ function New-PauseOnGameOrCallRule {
         Condition     = {
             param($State, $Computers, $Now)
             $null = $Computers
-            & $test -State $State -Memory $memory -Sources @($able.Keys) -Owner $Owner -Now $Now
+            $memory.Now = $Now
+            & $test -State $State -Memory $memory -Pauses $Pauses -Sources @($able.Keys) -Owner $Owner -Now $Now
         }.GetNewClosure()
         Action        = {
-            # One that fails doesn't stop the others
-            $problems = foreach ($item in $memory.ToPause) {
-                $key = "$($item.Source)|$($item.Id)"
-                $name = if ($item.Name) { $item.Name } else { $item.Id }
-                try {
-                    $null = & $able[$item.Source].Pause $item.Id
-                    if (-not $memory.Paused[$key]) {
-                        $memory.Paused[$key] = @{ Id = $item.Id; Source = $item.Source; Name = $name; Seen = $false }
-                        & $log -Source $source -Message "Paused $name, $($memory.Reason)"
-                    }
-                }
-                catch { "$name can't be paused: $($_.Exception.Message)" }
-            }
-            if ($problems) { throw ($problems -join '; ') }
+            param($State)
+            & $pause @call -Hold $memory.Hold -Reason $memory.Reason -Unread $State.Unread -Now $memory.Now
         }.GetNewClosure()
-        Revert        = {
-            $problems = foreach ($key in @($memory.Paused.Keys)) {
-                $known = $memory.Paused[$key]
-                try {
-                    $null = & $able[$known.Source].Resume $known.Id
-                    $memory.Paused.Remove($key)
-                    & $log -Source $source -Message "Resumed $($known.Name)"
-                }
-                catch { "$($known.Name) can't be resumed: $($_.Exception.Message)" }
-            }
-            if ($problems) { throw ($problems -join '; ') }
-        }.GetNewClosure()
+        Revert        = { & $pause @call }.GetNewClosure()
     }
 }

@@ -19,9 +19,11 @@ function ConvertTo-ProgressRecordLine {
             id       id of the focus download
             actions  the buttons to show: Pause, Resume and/or Cancel
             dryRun   true when actions are only logged
+            notice   a text of the rules, like 'Low disk space on C: 4.2 GB free'. Empty when
+                     there is none
             pc       name of the PC all the keys above are about
-            pcs      every PC, for the overview: name, group, status, net, dlDone, dlTotal
-                     and eta, always in the order of the config
+            pcs      every PC, for the overview: name, group, status, net, dlDone, dlTotal,
+                     eta and notice, always in the order of the config
 
         The status of another PC can also be offline or lost. Numbers have one decimal and
         always a decimal point, also on a Dutch Windows. An unknown number is -1, like
@@ -65,6 +67,7 @@ function ConvertTo-ProgressRecordLine {
                 dlDone  = -1
                 dlTotal = -1
                 eta     = -1
+                notice  = @(if ($state) { $state.Notices }) -join ', '
             }
             if ($focus) {
                 $row.dlDone = [math]::Round($focus.BytesDone / 1MB, 1)
@@ -97,6 +100,7 @@ function ConvertTo-ProgressRecordLine {
         id      = if ($focus) { [string]$focus.Id } else { '' }
         actions = [string[]]@(if ($state) { $state.Actions })
         dryRun  = [bool]$DryRun
+        notice  = $shown.notice
         pc      = $shown.name
         pcs     = $rows
     }

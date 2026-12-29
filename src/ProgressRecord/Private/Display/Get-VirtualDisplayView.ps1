@@ -14,8 +14,8 @@ function Get-VirtualDisplayView {
         valid JSON gives a view with "No data" and no buttons.
 
         Computers has one row per PC for the overview: Name, StatusText, StatusColor,
-        NetMbps (also for the graph of that PC), NetText, DownloadText, DownloadPercent
-        and EtaText.
+        NetMbps (also for the graph of that PC), NetText, DownloadText, DownloadPercent,
+        EtaText and NoticeText.
 
         Numbers use a decimal point, the same as on the ESP32.
 
@@ -67,6 +67,7 @@ function Get-VirtualDisplayView {
             DownloadText    = ''
             DownloadPercent = -1
             EtaText         = ''
+            NoticeText      = [string]$Data.notice
         }
 
         if ([double]$Data.dlDone -ge 0) {
@@ -114,6 +115,7 @@ function Get-VirtualDisplayView {
         InstallText     = ''
         InstallPercent  = -1
         EtaText         = ''
+        NoticeText      = ''
         ShowPause       = $false
         ShowResume      = $false
         ShowCancel      = $false

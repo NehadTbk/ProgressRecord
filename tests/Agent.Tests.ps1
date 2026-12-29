@@ -478,7 +478,7 @@ Describe 'The rules in the agent' {
     }
 
     It 'pauses the download of this PC during a game, and resumes it when the agent stops' {
-        Mock Get-RuleDefinition { @{ Name = 'PauseOnGameOrCall'; New = { param($Settings, $Computer, $Target) $null = $Settings; if ($Computer.IsCentral) { New-PauseOnGameOrCallRule -Adapters $Target.Adapters -Owner 'me' } } } }
+        Mock Get-RuleDefinition { @{ Name = 'PauseOnGameOrCall'; New = { param($Settings, $Computer, $Target, $Pauses) $null = $Settings; if ($Computer.IsCentral) { New-PauseOnGameOrCallRule -Adapters $Target.Adapters -Pauses $Pauses -Owner 'me' } } } }
         Mock Get-UserActivity { @{ Game = 't6zm'; Call = $null } }
         $item = Get-TestItem -Source 'Bits'
         $item.Owner = 'me'
