@@ -11,7 +11,10 @@ function Test-RuleContract {
         - Condition  a script block that gets the state of one PC and returns $true or $false
         - Action     a script block that runs when the condition is true
         - Revert     optional, a script block that undoes the action when the condition
-                     is no longer true (resume after a game, stop keeping a PC awake)
+                     is no longer true (resume after a game, stop keeping a PC awake). It also
+                     runs after an action that failed
+        - Countdown  optional, for how many seconds the condition must stay true before the
+                     action runs. A whole number, at most a day. 0 is the same as no countdown
 
         The condition only looks at the state it gets and never reads BITS, the disk or
         anything else itself. That keeps every rule testable with a fake state.
@@ -60,6 +63,15 @@ function Test-RuleContract {
 
     if ($Rule.Contains('Revert') -and $Rule['Revert'] -isnot [scriptblock]) {
         $problems.Add('Revert must be a script block when it is given')
+    }
+
+    # Numbers from the config are Int64
+    if ($Rule.Contains('Countdown')) {
+        $countdown = $Rule['Countdown']
+        $isWhole = $countdown -is [int] -or $countdown -is [long]
+        if (-not $isWhole -or $countdown -lt 0 -or $countdown -gt 86400) {
+            $problems.Add('Countdown must be a whole number of seconds, from 0 to 86400')
+        }
     }
 
     foreach ($problem in $problems) {

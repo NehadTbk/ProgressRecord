@@ -4,7 +4,7 @@ function New-AgentState {
         Builds the state of the PC from one round: speeds, downloads and the focus download.
 
     .DESCRIPTION
-        The state is what the displays show and what the rules read (M5). It holds:
+        The state is what the displays show and what the rules read. It holds:
 
         - Time       when the round ran
         - NetMbps, PeakMbps, DiskMBps
@@ -16,6 +16,8 @@ function New-AgentState {
         - TimeLeft   time left of Focus, from the speed of that download itself, or $null
         - Actions    the buttons that make sense now: what the focus adapter supports
                      and what fits the status (no Pause on a paused download)
+        - Unread     the adapters that could not be read, so their downloads can be missing
+                     or old. The rules do nothing then
 
         The focus download is the unfinished one with the most bytes left. A download
         with an unknown size comes after the ones with a known size. A paused or waiting
@@ -33,6 +35,9 @@ function New-AgentState {
 
     .PARAMETER Adapters
         The adapters, used to look up what the focus download supports.
+
+    .PARAMETER Unread
+        The names of the adapters that could not be read (Read-AdapterProgress).
 
     .PARAMETER Time
         When the downloads were read. For another PC that is the time of its last answer,
@@ -54,6 +59,9 @@ function New-AgentState {
 
         [AllowEmptyCollection()]
         [object[]]$Adapters = @(),
+
+        [AllowEmptyCollection()]
+        [string[]]$Unread = @(),
 
         [datetime]$Time = (Get-Date)
     )
@@ -126,5 +134,6 @@ function New-AgentState {
         Status   = $status
         TimeLeft = $timeLeft
         Actions  = $actions
+        Unread   = $Unread
     }
 }

@@ -1,22 +1,23 @@
 function Invoke-AgentRound {
     <#
     .SYNOPSIS
-        Runs one round of the agent: measure, read the downloads, update the display, handle buttons.
+        Runs one round of the agent: measure, read the downloads, run the rules, update the display, handle buttons.
 
     .DESCRIPTION
         Start-ProgressRecord calls this once per second. One round:
 
         1. Takes a sample of the network and disk speed.
         2. Asks every adapter for its downloads.
-        3. Builds the state and the JSON line, with the last state of the other PCs, and
-           sends the line to the display.
-        4. Handles the buttons pressed on the display since the last round
+        3. Builds the state and looks at the rules of every PC (Invoke-RuleRound).
+        4. Builds the JSON line, with the last state of the other PCs, and sends it to the
+           display.
+        5. Handles the buttons pressed on the display since the last round
            (Invoke-DisplayCommand). In a dry run they are only logged.
 
         Every step runs through Invoke-Safely, so one failure (a broken adapter, a
         display that is gone) is logged and the rest of the round still runs.
 
-        Returns the state, so the caller (and later the rules) can use it.
+        Returns the state, so the caller can use it.
 
     .PARAMETER Collector
         The collector from New-Collector.
@@ -38,8 +39,12 @@ function Invoke-AgentRound {
         A hashtable with the Name of the PC on the detail screen. The display can change it,
         so the caller keeps it for the next round.
 
+    .PARAMETER RuleEngine
+        The rules of every PC, from New-RuleEngine. Without it no rules run.
+
     .PARAMETER DryRun
-        Dry run: button presses are logged ("Dry run, would Pause") but never reach the adapter.
+        Dry run: button presses are logged ("Dry run, would Pause") but never reach the
+        adapter. The actions of the rules are only logged too.
 
     .EXAMPLE
         $state = Invoke-AgentRound -Collector $collector -Adapters $adapters -Display $display
@@ -67,6 +72,9 @@ function Invoke-AgentRound {
 
         [System.Collections.IDictionary]$Selection = @{ Name = $Computer.Name },
 
+        [AllowNull()]
+        [System.Collections.IDictionary]$RuleEngine,
+
         [switch]$DryRun
     )
 
@@ -74,18 +82,21 @@ function Invoke-AgentRound {
     # waits until the rounds work again could cancel a download minutes later
     $null = Invoke-Safely -Source 'Agent' -ScriptBlock { Update-Collector -Collector $Collector }
 
-    $items = foreach ($adapter in $Adapters) {
-        Invoke-Safely -Source "Adapter $($adapter.Name)" -Default @() -ScriptBlock { & $adapter.GetProgress }
-    }
+    $read = Read-AdapterProgress -Adapters $Adapters
 
     # Without a state this PC shows as offline, without buttons
     $state = Invoke-Safely -Source 'Agent' -ScriptBlock {
-        New-AgentState -Collector $Collector -Items @($items) -Adapters $Adapters
+        New-AgentState -Collector $Collector -Items $read.Items -Adapters $Adapters -Unread $read.Unread
     }
     $computers = @(
         @{ Name = $Computer.Name; Group = $Computer.Group; State = $state; Adapters = $Adapters }
         $Targets | Where-Object { $_ }
     )
+    if ($RuleEngine) {
+        $null = Invoke-Safely -Source 'Rules' -ScriptBlock {
+            Invoke-RuleRound -Engine $RuleEngine -Computers $computers -DryRun:$DryRun
+        }
+    }
     $line = Invoke-Safely -Source 'Agent' -ScriptBlock {
         ConvertTo-ProgressRecordLine -Computers $computers -Selected $Selection.Name -DryRun:$DryRun
     }

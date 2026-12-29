@@ -547,6 +547,23 @@ Describe 'Poller' {
             [regex]::Matches((Get-TestLog), 'network speed: x') | Should -HaveCount 1
         }
 
+        It 'tells the rules which sources could not be read (<Name>)' -ForEach @(
+            @{ Name = 'all read'; Errors = @(); Expected = @() }
+            @{ Name = 'BITS failed'; Errors = @('BITS: no answer'); Expected = @('Bits') }
+            @{ Name = 'Windows Update failed'; Errors = @('Windows Update: service is off'); Expected = @('WindowsUpdate') }
+            @{ Name = 'a speed failed'; Errors = @('disk speed: x'); Expected = @() }
+        ) {
+            $sample = Get-TestSample
+            $sample.Sources.WindowsUpdate = @{ Data = Get-TestUpdateInfo; Time = Get-Date }
+            Update-PollerTarget -Target $target -Sample $sample
+            Update-PollerTarget -Target $target -Sample (Get-TestSample -Errors $Errors)
+            @($target.State.Unread) | Should -Be $Expected
+        }
+
+        It 'counts a source without a first answer as not read' {
+            $target.State.Unread | Should -Be @('WindowsUpdate')
+        }
+
         It 'drops the downloads when the PC has none any more' {
             Update-PollerTarget -Target $target -Sample (Get-TestSample)
             $target.State.Items | Should -HaveCount 0

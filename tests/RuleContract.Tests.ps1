@@ -92,6 +92,21 @@ Describe 'Test-RuleContract' {
     }
 }
 
+Describe 'Test-RuleContract with a countdown' {
+    It '<Result> <Value>' -ForEach @(
+        @{ Result = 'accepts'; Value = 60; Valid = $true }
+        @{ Result = 'accepts'; Value = [long]0; Valid = $true }
+        @{ Result = 'refuses'; Value = -1; Valid = $false }
+        @{ Result = 'refuses'; Value = 1.5; Valid = $false }
+        @{ Result = 'refuses'; Value = 86401; Valid = $false }
+        @{ Result = 'refuses'; Value = '60'; Valid = $false }
+    ) {
+        $rule = Get-ValidRule
+        $rule.Countdown = $Value
+        Test-RuleContract -Rule $rule -WarningAction SilentlyContinue | Should -Be $Valid
+    }
+}
+
 Describe 'Invoke-RuleAction' {
     BeforeEach {
         $state = @{ AllDone = $true }
@@ -113,6 +128,13 @@ Describe 'Invoke-RuleAction' {
         $rule = Get-ValidRule
         $rule.Remove('Revert')
         Invoke-RuleAction -Rule $rule -State $state -Revert | Should -BeFalse
+    }
+
+    It 'names the other PC in the log' {
+        $rule = Get-ValidRule
+        $rule.Computer = 'PC-A'
+        $null = Invoke-RuleAction -Rule $rule -State $state
+        Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw | Should -Match '\[Rule Example on PC-A\] Action done'
     }
 
     It 'changes nothing with -WhatIf' {
@@ -142,6 +164,22 @@ Describe 'Invoke-RuleAction' {
         $rule.Action = { Write-Error 'could not pause'; $State.ActionRan = $true }
         Invoke-RuleAction -Rule $rule -State $state -WarningAction SilentlyContinue | Should -BeFalse
         $state.ActionRan | Should -BeNullOrEmpty
+    }
+
+    It 'logs the same error once when it gets the memory of the last try' {
+        $rule = Get-ValidRule
+        $script:ProgressRecordLogFolder = Join-Path $TestDrive ([guid]::NewGuid())
+        $failed = @{}
+        foreach ($text in 'busy', 'busy', 'no access') {
+            $rule.Action = [scriptblock]::Create("throw '$text'")
+            Invoke-RuleAction -Rule $rule -State $state -Failed $failed -WarningAction SilentlyContinue | Should -BeFalse
+        }
+        $log = Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw
+        [regex]::Matches($log, 'Action failed: busy') | Should -HaveCount 1
+        [regex]::Matches($log, 'Action failed: no access') | Should -HaveCount 1
+        $rule.Action = { }
+        $null = Invoke-RuleAction -Rule $rule -State $state -Failed $failed
+        $failed.Count | Should -Be 0
     }
 
     It 'counts a program that ends with an error code as a failure' {

@@ -432,6 +432,67 @@ Describe 'Invoke-AgentRound with other PCs' {
     }
 }
 
+Describe 'The rules in the agent' {
+    BeforeEach {
+        $script:ProgressRecordLogFolder = Join-Path $TestDrive ([guid]::NewGuid())
+        $script:calls = [System.Collections.Generic.List[string]]::new()
+        Mock Get-RuleDefinition {
+            @{
+                Name = 'KeepAwake'
+                New  = {
+                    @{
+                        Name      = 'KeepAwake'
+                        Condition = { param($State) $State.Status -eq 'downloading' }
+                        Action    = { $script:calls.Add('Action') }
+                        Revert    = { $script:calls.Add('Revert') }
+                    }
+                }
+            }
+        }
+        $script:adapter = Get-TestAdapter -Name 'Bits' -Items @(Get-TestItem -Source 'Bits')
+        $script:display = Get-TestDisplay
+        Mock Read-ProgressRecordConfig { Get-TestConfig }
+        Mock New-ComputerPoller { @{ Pool = $null; Targets = @() } }
+        Mock Stop-ComputerPoller { $script:calls.Add('Close connections') }
+        Mock New-Collector { Get-TestCollector }
+        Mock Update-Collector { }
+        Mock New-BitsAdapter { $script:adapter }
+        Mock New-SteamAdapter { Get-TestAdapter -Name 'Steam' }
+        Mock New-WindowsUpdateAdapter { Get-TestAdapter -Name 'WindowsUpdate' }
+        Mock Start-VirtualDisplay { $script:display }
+        Mock Start-Sleep { }
+    }
+
+    It 'runs a rule once, and undoes it before the connections are closed' {
+        Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 3
+        $script:calls | Should -Be @('Action', 'Revert', 'Close connections')
+    }
+
+    It 'only logs the rules in a dry run' {
+        Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 3 -DryRun
+        $script:calls | Should -Be @('Close connections')
+        $log = Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw
+        [regex]::Matches($log, 'Dry run, would run Action') | Should -HaveCount 1
+        [regex]::Matches($log, 'Dry run, would run Revert') | Should -HaveCount 1
+    }
+
+    It 'does nothing while a source can not be read' {
+        Mock New-SteamAdapter { $a = Get-TestAdapter -Name 'Steam'; $a.GetProgress = { throw 'no Steam' }; $a }
+        Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 2 -WarningAction SilentlyContinue
+        $script:calls | Should -Be @('Close connections')
+        # The display still shows the download
+        ($script:display.Lines[0] | ConvertFrom-Json).id | Should -Be 'job1'
+    }
+
+    It 'keeps showing the downloads when <_> fails' -ForEach 'New-RuleEngine', 'Invoke-RuleRound', 'Stop-RuleEngine' {
+        Mock $_ { throw 'rules broken' }
+        Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 2 -WarningAction SilentlyContinue
+        $script:display.Lines | Should -HaveCount 2
+        $script:calls | Should -Contain 'Close connections'
+        Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw | Should -Match '\[Error\] \[Rules\] rules broken'
+    }
+}
+
 Describe 'Start-ProgressRecord' {
     BeforeEach {
         $script:ProgressRecordLogFolder = Join-Path $TestDrive ([guid]::NewGuid())

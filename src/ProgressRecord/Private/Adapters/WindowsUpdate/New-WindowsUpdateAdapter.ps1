@@ -11,7 +11,8 @@ function New-WindowsUpdateAdapter {
         GetProgress never waits: it picks up the answer when there is one, starts the next
         read, and returns the download from the last answer. The first call returns nothing yet.
 
-        A read that fails is logged once, and once more when it works again.
+        A read that fails is logged once, and once more when it works again. IsRead is false
+        from then until the next good answer, and before the first one.
 
         Close stops the background work, the agent calls it when it stops.
 
@@ -47,7 +48,7 @@ function New-WindowsUpdateAdapter {
     )
 
     $memory = @{}
-    $state = @{ Pool = $null; Job = $null; Items = @(); LastAnswer = $null; LastCall = $null; Seen = $null; Problem = $null }
+    $state = @{ Pool = $null; Job = $null; Items = @(); LastAnswer = $null; LastCall = $null; Seen = $null; Problem = $null; IsRead = $false }
     $source = if ($Latest) { "Adapter WindowsUpdate on $ComputerName" } else { 'Adapter WindowsUpdate' }
     $openPool = ${function:New-PollerPool}
     $startJob = ${function:Start-PollerJob}
@@ -65,7 +66,10 @@ function New-WindowsUpdateAdapter {
             $now = [datetime]::UtcNow
             # After a long break nobody asked, so there could be no answer: the PC slept, or
             # the other PC was off
-            if (-not $state.LastCall -or ($now - $state.LastCall).TotalSeconds -gt $TooOldSeconds) { $state.LastAnswer = $now }
+            if (-not $state.LastCall -or ($now - $state.LastCall).TotalSeconds -gt $TooOldSeconds) {
+                $state.LastAnswer = $now
+                $state.IsRead = $false
+            }
             $state.LastCall = $now
             $problem = $null
             try {
@@ -84,6 +88,7 @@ function New-WindowsUpdateAdapter {
                 if ($info) {
                     $state.Items = @(& $convert -Info $info -Memory $memory -Now $now)
                     $state.LastAnswer = $now
+                    $state.IsRead = $true
                     if ($state.Problem) {
                         $state.Problem = $null
                         & $log -Source $source -Message 'Windows Update can be read again'
@@ -102,12 +107,14 @@ function New-WindowsUpdateAdapter {
             if ($tooOld -and -not $problem -and -not $state.Problem) {
                 $problem = "Windows Update gave no answer for $TooOldSeconds seconds"
             }
+            if ($problem -or $tooOld) { $state.IsRead = $false }
             if ($problem -and $problem -ne $state.Problem) {
                 $state.Problem = $problem
                 & $log -Level Error -Source $source -Message $problem
             }
             if (-not $tooOld) { $state.Items }
         }.GetNewClosure()
+        IsRead      = { $state.IsRead }.GetNewClosure()
         Close       = {
             if (-not $state.Pool) { return }
             $job = $state.Job

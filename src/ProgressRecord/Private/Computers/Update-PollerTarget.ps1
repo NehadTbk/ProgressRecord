@@ -80,10 +80,12 @@ function Update-PollerTarget {
         # would count as a new reading for the time left
         if (-not $answer.Slow) { $Target.ReadAt = $answer.Time }
     }
-    $Target.Items = @(foreach ($adapter in $Target.Adapters) {
-            Invoke-Safely -Source "Adapter $($adapter.Name) on $($Target.Name)" -Default @() -ScriptBlock { & $adapter.GetProgress }
-        })
+    $read = Read-AdapterProgress -Adapters $Target.Adapters -ComputerName $Target.Name
+    $Target.Items = $read.Items
+    # The adapter of a source that failed on that PC only sees that there is no new answer
+    $failed = @(Get-DownloadSource | Where-Object { $_.Title -in $failing } | ForEach-Object { $_.Name })
+    $unread = @(@($read.Unread) + $failed | Select-Object -Unique)
 
     $readAt = if ($Target.ReadAt) { $Target.ReadAt } else { Get-Date }
-    $Target.State = New-AgentState -Collector $Target.Collector -Items $Target.Items -Adapters $Target.Adapters -Time $readAt
+    $Target.State = New-AgentState -Collector $Target.Collector -Items $Target.Items -Adapters $Target.Adapters -Unread $unread -Time $readAt
 }

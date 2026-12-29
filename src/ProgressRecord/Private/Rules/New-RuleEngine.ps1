@@ -1,0 +1,80 @@
+function New-RuleEngine {
+    <#
+    .SYNOPSIS
+        Makes the rules of every PC, with the settings of its group.
+
+    .DESCRIPTION
+        Only the rules that are enabled in the group of a PC are made. A rule that fails or
+        that breaks the contract is logged and skipped, the others still run.
+
+        Returns a hashtable for Invoke-RuleRound and Stop-RuleEngine. LastRound is the time of
+        the last round, and Computers holds one hashtable per PC:
+
+        - Name       the name of the PC
+        - IsCentral  true for the PC the agent runs on
+        - State      the last state the rules looked at, $null before the first one
+        - Ready      whether the PC could be read in the last round
+        - Rules      one hashtable per rule:
+          - Rule       the rule itself
+          - Wanted     what the condition said the last time
+          - Active     true when the action ran and the condition is still true
+          - Undo       true when there is something to undo with Revert
+          - DueAt      when the countdown ends, $null when none is running
+          - NextTry    not before this time, after an action or a revert that failed
+          - Problem    the last error of the condition, so it is logged once
+          - Failed     the last error of the action and of Revert, for the same reason
+
+    .PARAMETER Computers
+        The PCs from Get-ProgressRecordComputer.
+
+    .EXAMPLE
+        $engine = New-RuleEngine -Computers $computers
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
+        Justification = 'Only builds the rules in memory, their actions run through Invoke-RuleAction')]
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [object[]]$Computers
+    )
+
+    $definitions = @(Get-RuleDefinition)
+    @{
+        LastRound = $null
+        Computers = @(foreach ($computer in $Computers) {
+                $rules = foreach ($definition in $definitions) {
+                    $settings = $computer.Rules.($definition.Name)
+                    if (-not $settings.Enabled) { continue }
+
+                    $source = "Rule $($definition.Name)"
+                    if (-not $computer.IsCentral) { $source += " on $($computer.Name)" }
+                    $rule = Invoke-Safely -Source $source -ScriptBlock { & $definition.New $settings $computer }
+                    # Nothing came back: that was logged already
+                    if ($null -eq $rule) { continue }
+                    if (-not (Test-RuleContract -Rule $rule)) {
+                        Write-ProgressRecordLog -Level Error -Source $source -Message 'Skipped, it does not follow the rule contract'
+                        continue
+                    }
+                    if (-not $computer.IsCentral) { $rule.Computer = $computer.Name }
+
+                    @{
+                        Rule    = $rule
+                        Wanted  = $false
+                        Active  = $false
+                        Undo    = $false
+                        DueAt   = $null
+                        NextTry = [datetime]::MinValue
+                        Problem = $null
+                        Failed  = @{}
+                    }
+                }
+                $rules = @($rules)
+                if ($rules) {
+                    Write-ProgressRecordLog -Source 'Rules' -Message "Rules on $($computer.Name): $($rules.Rule.Name -join ', ')"
+                }
+                @{ Name = $computer.Name; IsCentral = [bool]$computer.IsCentral; State = $null; Ready = $false; Rules = $rules }
+            })
+    }
+}

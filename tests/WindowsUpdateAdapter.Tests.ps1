@@ -375,6 +375,24 @@ Describe 'New-WindowsUpdateAdapter' {
         (& $adapter.GetProgress).BytesDone | Should -Be 100
     }
 
+    It 'has not read anything before the first answer, and after an error until the next answer' {
+        $null = & $adapter.GetProgress
+        & $adapter.IsRead | Should -BeFalse
+        $null = & $adapter.GetProgress
+        & $adapter.IsRead | Should -BeTrue
+        $script:failure = 'service is off'
+        $null = & $adapter.GetProgress 3>$null
+        & $adapter.IsRead | Should -BeFalse
+        # The answer is not ready yet
+        $script:failure = $null
+        $script:ready = $false
+        $null = & $adapter.GetProgress
+        & $adapter.IsRead | Should -BeFalse
+        $script:ready = $true
+        $null = & $adapter.GetProgress
+        & $adapter.IsRead | Should -BeTrue
+    }
+
     It 'closes the pool, once' {
         $null = & $adapter.GetProgress
         & $adapter.Close
