@@ -19,6 +19,9 @@ function New-AgentState {
         - Unread     the adapters that could not be read, so their downloads can be missing
                      or old. The rules do nothing then
 
+        Invoke-AgentRound adds Activity to the state of the central PC, when the rule that
+        needs it is on (Get-UserActivity).
+
         The focus download is the unfinished one with the most bytes left. A download
         with an unknown size comes after the ones with a known size. A paused or waiting
         download that has no buttons comes last: a game that stays paused in Steam for weeks

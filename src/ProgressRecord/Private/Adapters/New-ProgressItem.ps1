@@ -9,8 +9,8 @@ function New-ProgressItem {
 
         Id, Source, Status, BytesDone, Speed and IsDone are required, because every source
         can give them while a download runs. Id and Source tell the agent which download a
-        pause, resume or cancel is for. Name, BytesTotal, Percent and TimeLeft are optional,
-        because some sources (like a browser) only give the minimum.
+        pause, resume or cancel is for. Name, BytesTotal, Percent, TimeLeft and Owner are
+        optional, because some sources (like a browser) only give the minimum.
 
         When BytesTotal is known and Percent is not given, Percent is worked out from
         BytesDone and BytesTotal.
@@ -44,6 +44,9 @@ function New-ProgressItem {
 
     .PARAMETER TimeLeft
         Time left until the download is finished.
+
+    .PARAMETER Owner
+        The user the download belongs to, for example 'PC\user'.
 
     .EXAMPLE
         New-ProgressItem -Id 'a1b2' -Source 'Bits' -Status Downloading -BytesDone 1MB -Speed 250KB -IsDone $false -BytesTotal 4MB
@@ -85,7 +88,9 @@ function New-ProgressItem {
         [ValidateRange(0, 100)]
         [Nullable[double]]$Percent,
 
-        [Nullable[timespan]]$TimeLeft
+        [Nullable[timespan]]$TimeLeft,
+
+        [string]$Owner
     )
 
     if ($null -eq $Percent -and $BytesTotal -gt 0) {
@@ -104,5 +109,6 @@ function New-ProgressItem {
         BytesTotal = $BytesTotal
         Percent    = $Percent
         TimeLeft   = $TimeLeft
+        Owner      = $Owner
     }
 }

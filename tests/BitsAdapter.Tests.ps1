@@ -100,6 +100,7 @@ Describe 'ConvertTo-BitsProgressItem' {
         $item.Status | Should -Be $Status
         $item.Source | Should -Be 'Bits'
         $item.Id | Should -Be 'job1'
+        $item.Owner | Should -Be 'CARAXES\nehad'
     }
 
     It 'treats Connecting without bytes as waiting' {

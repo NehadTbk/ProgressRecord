@@ -79,7 +79,9 @@ Do these steps on the central PC, in PowerShell 7 (`pwsh`), from the repo folder
 - Without administrator rights you only see your own downloads on this PC. Start PowerShell as administrator to see those of all users.
 - `KeepAwake` works: a PC doesn't go to sleep by itself while it downloads. The central PC also stays awake while another PC downloads. The screen can still turn off, and you can still put a PC to sleep yourself. A download that is paused, or that gets no new data for 15 minutes, doesn't keep a PC awake.
 - On another PC, `KeepAwake` uses a scheduled task named `ProgressRecord KeepAwake`. The agent removes it when the download is done. If the agent is gone, the PC can go to sleep again after 15 minutes at most.
-- The other rules in the config, like `ShutdownWhenDone`, are checked but don't do anything yet.
+- `PauseOnGameOrCall` works on the central PC: your running BITS downloads are paused while you play a game or are in a call, and resumed 30 seconds after it. What you paused yourself stays paused, and what you resume during a game is left alone until that game is over. If the agent crashes, press Resume yourself.
+- A game is one that runs in Steam, or a program in `GameProcesses`. Put things in Steam that are not a game in `IgnoreSteamAppIds`. A call is any program that uses your microphone, also when you are muted. Put programs that use it without a call, like a recorder, in `IgnoreMicProcesses`.
+- The other rules in the config, `ShutdownWhenDone` and `LowDiskSpace`, are checked but don't do anything yet.
 - `Get-Help Start-ProgressRecord -Full` shows all options.
 
 ## Project structure

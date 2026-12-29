@@ -29,7 +29,8 @@ function New-RuleEngine {
         The PCs from Get-ProgressRecordComputer.
 
     .PARAMETER Targets
-        The other PCs, the Targets of New-ComputerPoller. A rule needs them to do something there.
+        What a rule needs to do something on a PC: hashtables with Name and Adapters. For the
+        other PCs these are the Targets of New-ComputerPoller.
 
     .EXAMPLE
         $engine = New-RuleEngine -Computers $computers

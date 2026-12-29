@@ -8,7 +8,8 @@ function Invoke-AgentRound {
 
         1. Takes a sample of the network and disk speed.
         2. Asks every adapter for its downloads.
-        3. Builds the state and looks at the rules of every PC (Invoke-RuleRound).
+        3. Builds the state and looks at the rules of every PC (Invoke-RuleRound). When
+           PauseOnGameOrCall is on, it first checks for a game or call (Get-UserActivity).
         4. Builds the JSON line, with the last state of the other PCs, and sends it to the
            display.
         5. Handles the buttons pressed on the display since the last round
@@ -29,7 +30,7 @@ function Invoke-AgentRound {
         The display: a hashtable with Name, Send and Receive.
 
     .PARAMETER Computer
-        This PC: a hashtable with Name and Group.
+        This PC: a hashtable with Name, Group and Rules.
 
     .PARAMETER Targets
         The other PCs, the Targets of New-ComputerPoller. Invoke-PollerRound keeps their
@@ -42,6 +43,10 @@ function Invoke-AgentRound {
     .PARAMETER RuleEngine
         The rules of every PC, from New-RuleEngine. Without it no rules run.
 
+    .PARAMETER ActivityMemory
+        A hashtable in which the last game and call are remembered, so the caller keeps it for
+        the next round.
+
     .PARAMETER DryRun
         Dry run: button presses are logged ("Dry run, would Pause") but never reach the
         adapter. The actions of the rules are only logged too.
@@ -50,6 +55,8 @@ function Invoke-AgentRound {
         $state = Invoke-AgentRound -Collector $collector -Adapters $adapters -Display $display
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Collector',
+        Justification = 'Used in the script blocks of Invoke-Safely')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ActivityMemory',
         Justification = 'Used in the script blocks of Invoke-Safely')]
     [CmdletBinding()]
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
@@ -75,6 +82,8 @@ function Invoke-AgentRound {
         [AllowNull()]
         [System.Collections.IDictionary]$RuleEngine,
 
+        [System.Collections.IDictionary]$ActivityMemory = @{},
+
         [switch]$DryRun
     )
 
@@ -93,6 +102,10 @@ function Invoke-AgentRound {
         $Targets | Where-Object { $_ }
     )
     if ($RuleEngine) {
+        $pauseSettings = $Computer.Rules.PauseOnGameOrCall
+        if ($state -and $pauseSettings.Enabled) {
+            $state.Activity = Invoke-Safely -Source 'Activity' -ScriptBlock { Get-UserActivity -Settings $pauseSettings -Memory $ActivityMemory }
+        }
         $null = Invoke-Safely -Source 'Rules' -ScriptBlock {
             Invoke-RuleRound -Engine $RuleEngine -Computers $computers -DryRun:$DryRun
         }

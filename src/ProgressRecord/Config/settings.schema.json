@@ -135,6 +135,12 @@
                   "type": "array",
                   "uniqueItems": true,
                   "items": { "type": "integer", "minimum": 1 }
+                },
+                "IgnoreMicProcesses": {
+                  "description": "Optional. Process names of programs that use the microphone without a call, like a recorder.",
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": { "$ref": "#/$defs/name" }
                 }
               }
             }

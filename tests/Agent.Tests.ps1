@@ -436,6 +436,7 @@ Describe 'The rules in the agent' {
     BeforeEach {
         $script:ProgressRecordLogFolder = Join-Path $TestDrive ([guid]::NewGuid())
         $script:calls = [System.Collections.Generic.List[string]]::new()
+        Mock Get-UserActivity { @{ Game = $null; Call = $null } }
         Mock Get-RuleDefinition {
             @{
                 Name = 'KeepAwake'
@@ -476,6 +477,31 @@ Describe 'The rules in the agent' {
         [regex]::Matches($log, 'Dry run, would run Revert') | Should -HaveCount 1
     }
 
+    It 'pauses the download of this PC during a game, and resumes it when the agent stops' {
+        Mock Get-RuleDefinition { @{ Name = 'PauseOnGameOrCall'; New = { param($Settings, $Computer, $Target) $null = $Settings; if ($Computer.IsCentral) { New-PauseOnGameOrCallRule -Adapters $Target.Adapters -Owner 'me' } } } }
+        Mock Get-UserActivity { @{ Game = 't6zm'; Call = $null } }
+        $item = Get-TestItem -Source 'Bits'
+        $item.Owner = 'me'
+        $script:adapter = Get-TestAdapter -Name 'Bits' -Items @($item)
+        Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1
+        $script:adapter.Calls | Should -Be @('Pause job1', 'Resume job1')
+        Should -Invoke Get-UserActivity -Times 1 -Exactly -ParameterFilter { $Settings.IgnoreSteamAppIds -contains 431960 }
+    }
+
+    It 'keeps the same memory of the games and calls in every round' {
+        $script:memories = [System.Collections.Generic.List[object]]::new()
+        Mock Get-UserActivity { $script:memories.Add($Memory) }
+        Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 2
+        $script:memories | Should -HaveCount 2
+        [object]::ReferenceEquals($script:memories[0], $script:memories[1]) | Should -BeTrue
+    }
+
+    It 'does not look for games and calls when the rule is off' {
+        Mock Read-ProgressRecordConfig { $config = Get-TestConfig; $config.Groups[0].Rules.PauseOnGameOrCall.Enabled = $false; $config }
+        Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 2
+        Should -Invoke Get-UserActivity -Times 0 -Exactly
+    }
+
     It 'does nothing while a source can not be read' {
         Mock New-SteamAdapter { $a = Get-TestAdapter -Name 'Steam'; $a.GetProgress = { throw 'no Steam' }; $a }
         Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 2 -WarningAction SilentlyContinue
@@ -497,6 +523,7 @@ Describe 'Start-ProgressRecord' {
     BeforeEach {
         # Their own tests are above, and a test must not keep the PC awake
         Mock Get-RuleDefinition { }
+        Mock Get-UserActivity { @{ Game = $null; Call = $null } }
         $script:ProgressRecordLogFolder = Join-Path $TestDrive ([guid]::NewGuid())
         $script:display = Get-TestDisplay
         Mock Read-ProgressRecordConfig { Get-TestConfig }

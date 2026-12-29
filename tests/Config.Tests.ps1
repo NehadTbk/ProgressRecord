@@ -37,6 +37,12 @@ Describe 'Test-ProgressRecordConfig' {
         (Test-Config -Json ($config | ConvertTo-Json -Depth 10)).Valid | Should -BeTrue
     }
 
+    It 'accepts a config without IgnoreMicProcesses, that setting is optional' {
+        $config = Get-ExampleConfig
+        $config.Groups[0].Rules.PauseOnGameOrCall.Remove('IgnoreMicProcesses')
+        (Test-Config -Json ($config | ConvertTo-Json -Depth 10)).Valid | Should -BeTrue
+    }
+
     Context 'broken files' {
         It 'refuses text that is not JSON' {
             $result = Test-Config -Json '{ "Agent": '

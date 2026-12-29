@@ -73,6 +73,7 @@ function Start-ProgressRecord {
     $central = $computers[0]
     # The PC on the detail screen, the display can choose another one
     $selection = @{ Name = $central.Name }
+    $activityMemory = @{}
     $interval = [timespan]::FromSeconds($config.Agent.LocalIntervalSeconds)
     $dryRun = if ($PSBoundParameters.ContainsKey('DryRun')) { [bool]$DryRun } else { [bool]$config.Agent.DryRun }
     # -WhatIf (or No at -Confirm) also means dry run: then actions on downloads are only logged
@@ -102,7 +103,9 @@ function Start-ProgressRecord {
 
         # The other PCs: connects in the background, so the display never waits for them
         $poller = Invoke-Safely -Source 'Poller' -ScriptBlock { New-ComputerPoller -Computers $computers }
-        $ruleEngine = Invoke-Safely -Source 'Rules' -ScriptBlock { New-RuleEngine -Computers $computers -Targets $poller.Targets }
+        $ruleEngine = Invoke-Safely -Source 'Rules' -ScriptBlock {
+            New-RuleEngine -Computers $computers -Targets @(@{ Name = $central.Name; Adapters = $adapters }; $poller.Targets)
+        }
 
         while ($MaxRounds -eq 0 -or $round -lt $MaxRounds) {
             if ($screen.IsClosed -and (& $screen.IsClosed)) {
@@ -116,7 +119,7 @@ function Start-ProgressRecord {
             }
             # A failed round is logged and skipped, it never stops the agent
             $null = Invoke-Safely -Source 'Agent' -ScriptBlock {
-                Invoke-AgentRound -Collector $collector -Adapters $adapters -Display $screen -Computer $central -Targets $poller.Targets -Selection $selection -RuleEngine $ruleEngine -DryRun:$dryRun
+                Invoke-AgentRound -Collector $collector -Adapters $adapters -Display $screen -Computer $central -Targets $poller.Targets -Selection $selection -RuleEngine $ruleEngine -ActivityMemory $activityMemory -DryRun:$dryRun
             }
 
             $wait = $interval - $stopwatch.Elapsed
