@@ -469,6 +469,14 @@ Describe 'The rules in the agent' {
         $script:calls | Should -Be @('Action', 'Revert', 'Close connections')
     }
 
+    It 'hears the Keep on button before the rules, so a press in the last second is not too late' {
+        Mock Invoke-RuleRound { $script:calls.Add('Rules') }
+        Mock Invoke-DisplayCommand { $script:calls.Add($Command) }
+        $script:display = Get-TestDisplay -Commands 'PAUSE job1', 'KEEP Central-PC'
+        Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1
+        $script:calls | Should -Be @('KEEP Central-PC', 'Rules', 'PAUSE job1', 'Close connections')
+    }
+
     It 'only logs the rules in a dry run' {
         Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 3 -DryRun
         $script:calls | Should -Be @('Close connections')

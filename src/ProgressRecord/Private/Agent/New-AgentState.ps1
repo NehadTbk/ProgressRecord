@@ -17,12 +17,14 @@ function New-AgentState {
         - Actions    the buttons that make sense now: what the focus adapter supports
                      and what fits the status (no Pause on a paused download)
         - FreeSpace  per drive its free Bytes and the Time of that read, from the collector
+        - SpeedsRead false when the network or disk speed could not be read
+        - SignedIn   who is signed in on another PC, with the Time of that read. Or $null
         - Unread     the adapters that could not be read, so their downloads can be missing
                      or old. The rules do nothing then
 
         Invoke-AgentRound adds Activity to the state of the central PC, when the rule that
         needs it is on (Get-UserActivity). Invoke-RuleRound adds Notices, the texts of the
-        rules for the display.
+        rules for the display, and Countdown, the seconds left before a rule acts.
 
         The focus download is the unfinished one with the most bytes left. A download
         with an unknown size comes after the ones with a known size. A paused or waiting
@@ -136,10 +138,12 @@ function New-AgentState {
         DiskMBps  = $Collector.DiskMBps
         Items     = $items
         Focus     = $focus
-        Status    = $status
-        TimeLeft  = $timeLeft
-        Actions   = $actions
-        FreeSpace = $Collector.FreeSpace
-        Unread    = $Unread
+        Status     = $status
+        TimeLeft   = $timeLeft
+        Actions    = $actions
+        FreeSpace  = $Collector.FreeSpace
+        SpeedsRead = $Collector.SpeedsRead
+        SignedIn   = $Collector.SignedIn
+        Unread     = $Unread
     }
 }

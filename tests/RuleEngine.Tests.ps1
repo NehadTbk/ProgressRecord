@@ -307,10 +307,50 @@ Describe 'Rule engine' {
             [regex]::Matches((Get-TestLog), 'Countdown of 10 seconds started') | Should -HaveCount 1
         }
 
+        It 'goes on after a source that could not be read for a moment, but never acts meanwhile' {
+            0..8 | ForEach-Object { Step-Round $_ }
+            $read = Get-TestRead -Unread 'Bits'
+            Step-Round 9 $read
+            # The button to stop it must not go away meanwhile
+            $read.State.Countdown | Should -Be 1
+            10..12 | ForEach-Object { Step-Round $_ $read }
+            $read.State.Countdown | Should -Be 0
+            $calls | Should -HaveCount 0
+            Step-Round 13
+            $calls | Should -Be @('Action KeepAwake Central-PC')
+        }
+
+        It 'stops after 10 seconds in which a source could not be read' {
+            0..2 | ForEach-Object { Step-Round $_ }
+            3..14 | ForEach-Object { Step-Round $_ (Get-TestRead -Unread 'Bits') }
+            Get-TestLog | Should -Match 'Countdown stopped, the downloads of this PC can not be read now'
+            15..24 | ForEach-Object { Step-Round $_ }
+            $calls | Should -HaveCount 0
+            Step-Round 25
+            $calls | Should -HaveCount 1
+        }
+
+        It 'gives the seconds left and its text to the display, and runs CountdownStart once' {
+            $script:definitions = @(Get-TestDefinition -Extra @{ Countdown = 10; CountdownText = 'Shutting down'; CountdownStart = { param($State, $Seconds) $script:started += "$Seconds;" } })
+            $script:started = ''
+            $engine = New-RuleEngine -Computers @(Get-TestComputer)
+            $read = Get-TestRead
+            0..3 | ForEach-Object { Step-Round $_ $read }
+            $read.State.Countdown | Should -Be 7
+            $read.State.Notices | Should -Be 'Shutting down in 7 seconds'
+            $script:started | Should -Be '10;'
+            4..10 | ForEach-Object { Step-Round $_ $read }
+            $read.State.Countdown | Should -Be $null
+            # Nobody gets a message in a dry run
+            $engine = New-RuleEngine -Computers @(Get-TestComputer)
+            Step-Round 11 $read -DryRun
+            $read.State.Countdown | Should -Be 10
+            $script:started | Should -Be '10;'
+        }
+
         It 'stops <When>, and starts from the beginning after that' -ForEach @(
             @{ When = 'when the condition is no longer true'; Read = { Get-TestRead -Want $false }; Log = 'Countdown stopped, the condition is no longer true' }
             @{ When = 'when the PC is lost'; Read = { Get-TestRead -Status 'lost' }; Log = 'Countdown stopped, the downloads of this PC can not be read now' }
-            @{ When = 'when a source can not be read'; Read = { Get-TestRead -Unread 'Bits' }; Log = 'Countdown stopped, the downloads of this PC can not be read now' }
         ) {
             0..8 | ForEach-Object { Step-Round $_ }
             Step-Round 9 (& $Read)

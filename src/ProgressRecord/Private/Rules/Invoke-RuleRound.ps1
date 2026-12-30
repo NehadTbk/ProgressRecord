@@ -18,7 +18,9 @@ function Invoke-RuleRound {
 
         Nothing changes for a PC that is offline or lost, or when one of its download
         sources could not be read: then nobody knows whether the downloads are done. A
-        countdown stops, and starts again from the beginning when the PC can be read.
+        countdown stops, and starts again from the beginning when the PC can be read. When it
+        is only a source that fails, that gets 10 seconds first: Windows sometimes fails once.
+        The action itself never runs before everything can be read again.
         The same goes for a rule with a condition that fails. A rule with ActWhenUnread only
         waits for a PC that is offline or lost.
 
@@ -27,7 +29,8 @@ function Invoke-RuleRound {
 
         In a dry run the same happens, but actions are only logged, also once.
 
-        The notices of the rules go in Notices of the state, for the display. Also in a dry run.
+        The notices of the rules go in Notices of the state, for the display, and the seconds
+        left of a countdown in Countdown. Also in a dry run.
 
     .PARAMETER Engine
         The rules from New-RuleEngine.
@@ -62,6 +65,7 @@ function Invoke-RuleRound {
     $retrySeconds = 60
     $gapSeconds = 30
     $clockSeconds = 5
+    $holdSeconds = 10
 
     # Below 0 the clock was set back, and the old times would be far away. A few seconds
     # don't matter, Windows often corrects its clock a little
@@ -73,17 +77,24 @@ function Invoke-RuleRound {
     $online = @{}
     foreach ($computer in $Engine.Computers) {
         $state = ($Computers | Where-Object { $_.Name -eq $computer.Name } | Select-Object -First 1).State
-        $online[$computer.Name] = $state -and $state.Status -notin 'offline', 'lost'
+        $online[$computer.Name] = $state -and $state.Status -notin 'offline', 'lost', 'off'
         $computer.Ready = $online[$computer.Name] -and @($state.Unread | Where-Object { $_ }).Count -eq 0
         if ($state) { $computer.State = $state }
     }
-    $all = @($Engine.Computers | ForEach-Object { @{ Name = $_.Name; IsCentral = $_.IsCentral; State = $_.State; Ready = $_.Ready } })
+    $all = @(foreach ($computer in $Engine.Computers) {
+            # In a dry run it never really happens, so nobody has to wait for it
+            $pending = $computer.Rules | Where-Object { $_.Rule.Pending -and -not ($DryRun -and $_.Active) -and (& $_.Rule.Pending) }
+            @{ Name = $computer.Name; IsCentral = $computer.IsCentral; State = $computer.State; Ready = $computer.Ready; Pending = [bool]$pending }
+        })
 
     foreach ($computer in $Engine.Computers) {
         $state = $computer.State
         $notices = [System.Collections.Generic.List[string]]::new()
+        $countdown = $null
         foreach ($entry in $computer.Rules) {
             $rule = $entry.Rule
+            # A countdown that is held stays on the display, with its button
+            if ($entry.DueAt -and $Now -lt $entry.DueAt) { $left = [int][math]::Ceiling(($entry.DueAt - $Now).TotalSeconds) } else { $left = 0 }
             $source = "Rule $($rule.Name)"
             if ($rule.Computer) { $source += " on $($rule.Computer)" }
 
@@ -122,12 +133,23 @@ function Invoke-RuleRound {
                 }
             }
             if ($stopped) {
+                if ($entry.DueAt -and $online[$computer.Name]) {
+                    if (-not $entry.HeldAt) { $entry.HeldAt = $Now }
+                    if (($Now - $entry.HeldAt).TotalSeconds -lt $holdSeconds) {
+                        if ($null -eq $countdown -or $left -lt $countdown) { $countdown = $left }
+                        if ($rule.CountdownText) { $notices.Insert(0, "$($rule.CountdownText) in $left seconds") }
+                        continue
+                    }
+                }
+                $entry.HeldAt = $null
                 if ($entry.DueAt) {
                     $entry.DueAt = $null
                     Write-ProgressRecordLog -Source $source -Message "Countdown stopped, $stopped"
                 }
                 continue
             }
+
+            $entry.HeldAt = $null
 
             if ($answer -ne $entry.Wanted) {
                 $entry.Wanted = $answer
@@ -147,8 +169,16 @@ function Invoke-RuleRound {
                     if (-not $entry.Failed.Contains('Action')) {
                         Write-ProgressRecordLog -Source $source -Message "Countdown of $($rule.Countdown) seconds started"
                     }
+                    if ($rule.CountdownStart -and -not $DryRun) {
+                        $null = Invoke-Safely -Source $source -ScriptBlock { & $rule.CountdownStart $state $rule.Countdown }
+                    }
                 }
-                if ($entry.DueAt -and $Now -lt $entry.DueAt) { continue }
+                if ($entry.DueAt -and $Now -lt $entry.DueAt) {
+                    $left = [int][math]::Ceiling(($entry.DueAt - $Now).TotalSeconds)
+                    if ($null -eq $countdown -or $left -lt $countdown) { $countdown = $left }
+                    if ($rule.CountdownText) { $notices.Insert(0, "$($rule.CountdownText) in $left seconds") }
+                    continue
+                }
                 $entry.DueAt = $null
 
                 $done = Invoke-RuleAction -Rule $rule -State $state -Failed $entry.Failed -WhatIf:$DryRun -Confirm:$false
@@ -167,6 +197,9 @@ function Invoke-RuleRound {
                 if ($entry.Undo) { $entry.NextTry = $Now.AddSeconds($retrySeconds) }
             }
         }
-        if ($state) { $state.Notices = $notices.ToArray() }
+        if ($state) {
+            $state.Notices = $notices.ToArray()
+            $state.Countdown = $countdown
+        }
     }
 }

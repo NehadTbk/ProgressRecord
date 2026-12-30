@@ -40,6 +40,14 @@ function Get-RuleDefinition {
         }
     }
     @{
+        Name = 'ShutdownWhenDone'
+        New  = {
+            param($Settings, $Computer, $Target)
+            if ($Computer.IsCentral) { New-ShutdownWhenDoneRule -Settings $Settings -Adapters $Target.Adapters }
+            else { New-ShutdownWhenDoneRule -Settings $Settings -Adapters $Target.Adapters -Target $Target -ComputerName $Computer.Name }
+        }
+    }
+    @{
         Name = 'PauseOnGameOrCall'
         New  = {
             param($Settings, $Computer, $Target, $Pauses)

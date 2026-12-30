@@ -8,10 +8,11 @@ function Get-UserActivity {
 
         - Game  the name of the game that runs, or $null
         - Call  the programs that use a microphone, or $null
+        - Unknown  true when one of the two could not be checked for more than a minute
 
         A check that fails is logged once. Its last answer then still counts for a minute, so
         one failure doesn't end a game. After that it counts as nothing, otherwise a download
-        could stay paused for ever.
+        could stay paused for ever. The shutdown does wait then, see Unknown.
 
         This runs in the round of the agent itself. If the Windows Audio service hangs, the
         round waits for it. That is rare, and normally both checks take about 15 ms.
@@ -50,7 +51,7 @@ function Get-UserActivity {
         Call = { Get-MicrophoneProgram -Processes $processes -IgnoreProcesses $Settings.IgnoreMicProcesses }
     }
 
-    $activity = @{}
+    $activity = @{ Unknown = $false }
     foreach ($name in $checks.Keys) {
         if (-not $Memory[$name]) { $Memory[$name] = @{ Answer = $null; Time = $Now; Problem = $null } }
         $last = $Memory[$name]
@@ -69,7 +70,10 @@ function Get-UserActivity {
             }
             # Below 0 the clock was set back
             $age = ($Now - $last.Time).TotalSeconds
-            if ($age -lt 0 -or $age -gt $keepSeconds) { $last.Answer = $null }
+            if ($age -lt 0 -or $age -gt $keepSeconds) {
+                $last.Answer = $null
+                $activity.Unknown = $true
+            }
         }
         $activity[$name] = $last.Answer
     }

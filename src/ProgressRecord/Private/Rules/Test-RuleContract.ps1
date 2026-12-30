@@ -11,7 +11,8 @@ function Test-RuleContract {
         - Condition      a script block that gets the state of its PC and returns $true or
                          $false. Its second argument is the list of all PCs, for a rule that
                          depends on the others. Each one has Name, IsCentral, State ($null
-                         before its first answer) and Ready (whether it could be read now).
+                         before its first answer), Ready (whether it could be read now)
+                         and Pending (whether a rule still wants to do something there).
                          The third one is the time of this round, in UTC
         - Action         a script block that runs when the condition is true
         - Revert         optional, a script block that undoes the action when the condition
@@ -20,6 +21,13 @@ function Test-RuleContract {
         - Countdown      optional, for how many seconds the condition must stay true before
                          the action runs. A whole number, at most a day. 0 is the same as no
                          countdown
+        - CountdownText  optional, what the display shows before 'in 60 seconds'
+        - CountdownStart optional, a script block that runs when the countdown starts, with the
+                         state and the number of seconds. Not in a dry run
+        - Pending        optional, a script block that returns whether this PC still waits for
+                         the action. The other rules see it as Pending in the list of all PCs
+        - Command        optional, a script block that hears which button was pressed on this
+                         PC: 'KeepOn', or 'Cancel' with the 'source|id' of the download
         - RepeatSeconds  optional, runs the action again every so many seconds while the
                          condition stays true, for an action that wears off. A whole number
         - ActWhenUnread  optional, $true for a rule that also runs while a download source of
@@ -74,7 +82,7 @@ function Test-RuleContract {
         }
     }
 
-    foreach ($part in 'Revert', 'Notice') {
+    foreach ($part in 'Revert', 'Notice', 'CountdownStart', 'Pending', 'Command') {
         if ($Rule.Contains($part) -and $Rule[$part] -isnot [scriptblock]) {
             $problems.Add("$part must be a script block when it is given")
         }

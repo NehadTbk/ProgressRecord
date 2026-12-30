@@ -97,6 +97,7 @@ function Invoke-PollerRound {
             if ($target.ActionQueue.Count -gt 0 -and $target.ActionQueue.Peek() -eq $job.Action) {
                 $action = $target.ActionQueue.Dequeue()
                 $data = if ($action.Id) { [ordered]@{ Id = $action.Id } }
+                if ($action.OnEnd) { & $action.OnEnd $(if ($answer.Done) { 'Done' } elseif ($answer.Broken) { 'Maybe' } else { 'Failed' }) }
                 if ($answer.Done) {
                     # The old state still offers the same button until the next read
                     if ($action.Id -and $target.State) { $target.State.Actions = @() }
@@ -124,7 +125,8 @@ function Invoke-PollerRound {
                     Update-PollerTarget -Target $target -Sample $answer
                 }
                 elseif ($answer.Problem) {
-                    if ($target.Logged.Add($answer.Problem)) {
+                    # No error for a PC that the rule turned off
+                    if ($target.Status -ne 'off' -and $target.Logged.Add($answer.Problem)) {
                         Write-ProgressRecordLog -Level Error -Source $computerSource -Message "Could not connect: $($answer.Message)"
                     }
                     if ($answer.Problem -eq 'LoginRefused') {
@@ -203,6 +205,7 @@ function Invoke-PollerRound {
                 $target.ActionQueue.Enqueue($action)
                 continue
             }
+            if ($action.OnEnd) { & $action.OnEnd 'Failed' }
             Write-ProgressRecordLog -Level Warning -Source $action.Source -Message "$($action.Action) dropped, it could not be sent within $waitSeconds seconds" -Data $(if ($action.Id) { [ordered]@{ Id = $action.Id } })
         }
 
@@ -235,6 +238,8 @@ function Invoke-PollerRound {
                 PSSession = $target.PSSession
                 Id        = $action.Id
                 Action    = $action.Action
+                Message   = [string]$action.Message
+                Users     = [string[]]@($action.Users | Where-Object { $_ })
             }
             $target.Job.Action = $action
             $target.JobStarted = $now
@@ -247,6 +252,7 @@ function Invoke-PollerRound {
                 Sources        = $Poller.Sources
                 ExcludeAdapter = $target.Collector.ExcludeAdapter
                 Drives         = @(if ($target.WatchSpace) { Get-DriveToCheck -Collector $target.Collector -Items $target.Items })
+                AskSignedIn    = $target.WatchUsers -and @($target.Items | Where-Object { $_.Status -eq 'Downloading' }).Count -eq 0
             }
             $target.JobStarted = $now
             $target.LateLogged = $false

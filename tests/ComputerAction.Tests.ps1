@@ -81,6 +81,40 @@ Describe 'Actions on other PCs' {
         $a.Job.Command | Should -Not -Be 'Invoke-ComputerAction'
     }
 
+    It 'tells the rule that <What>' -ForEach @(
+        @{ What = 'it worked'; Answer = @{ Done = $true; Error = ''; Broken = $false }; Worked = 'Done' }
+        @{ What = 'it may have worked when the connection broke'; Answer = @{ Done = $false; Error = 'x'; Broken = $true }; Worked = 'Maybe' }
+        @{ What = 'it was refused'; Answer = @{ Done = $false; Error = 'x'; Broken = $false }; Worked = 'Failed' }
+    ) {
+        $heard = @{}
+        $a.ActionQueue.Enqueue(@{ Action = 'Shutdown'; Id = ''; Source = 'Rule'; Time = Get-Date; Started = $false; WaitSeconds = 10; OnEnd = { param($Worked) $heard.Worked = $Worked }.GetNewClosure() })
+        Invoke-PollerRound -Poller $poller
+        $a.Job.Parameters.Action | Should -Be 'Shutdown'
+        Complete-TestJob -Target $a -Answer $Answer
+        Invoke-PollerRound -Poller $poller
+        $heard.Worked | Should -Be $Worked
+    }
+
+    It 'tells the rule that a shutdown could not be sent in time' {
+        $heard = @{}
+        $a.ActionQueue.Enqueue(@{ Action = 'Shutdown'; Id = ''; Source = 'Rule'; Time = (Get-Date).AddSeconds(-11); Started = $false; WaitSeconds = 10; OnEnd = { param($Worked) $heard.Worked = $Worked }.GetNewClosure() })
+        Invoke-PollerRound -Poller $poller
+        $heard.Worked | Should -Be 'Failed'
+        $a.ActionQueue | Should -HaveCount 0
+    }
+
+    It 'asks who is signed in only when the rule needs it and nothing downloads' {
+        foreach ($t in $a, $b) { $t.NextRead = [datetime]::MinValue }
+        $a.WatchUsers = $true
+        Invoke-PollerRound -Poller $poller
+        $a.Job.Parameters.AskSignedIn | Should -BeFalse
+        Complete-TestJob -Target $a -Answer (Get-TestSample -Jobs @())
+        $a.NextRead = [datetime]::MinValue
+        Invoke-PollerRound -Poller $poller
+        $a.Job.Parameters.AskSignedIn | Should -BeTrue
+        $b.Job.Parameters.AskSignedIn | Should -BeFalse
+    }
+
     It 'waits for a read that runs and goes before the next one' {
         $a.NextRead = [datetime]::MinValue
         Invoke-PollerRound -Poller $poller
@@ -374,6 +408,22 @@ Describe 'Invoke-ComputerAction' {
         Mock Invoke-Command { } -RemoveParameterType Session
         (Invoke-ComputerAction -PSSession 'pss' -Action $Action).Done | Should -BeTrue
         Should -Invoke Invoke-Command -Times 1 -Exactly -ParameterFilter { "$ArgumentList" -eq $Expected -and "$ScriptBlock" -match 'ProgressRecord KeepAwake' }
+    }
+
+    It 'with <Now> signed in, ForceShutdown after a message to tom and eva becomes <Expected>' -ForEach @(
+        @{ Now = 'eva, tom'; Expected = 'ForceShutdown' }
+        @{ Now = 'tom'; Expected = 'ForceShutdown' }
+        @{ Now = ''; Expected = 'ForceShutdown' }
+        @{ Now = 'ann, tom'; Expected = 'Shutdown' }
+    ) {
+        # The code that goes to the other PC has the text of these two in it, never the real ones here
+        $names = $Now
+        function Get-SignedInUser { $names -split ', ' | Where-Object { $_ } }
+        function Invoke-PcShutdown { param([string]$Action) $script:asked = $Action }
+        Mock Invoke-Command { & $ScriptBlock @ArgumentList } -RemoveParameterType Session
+        $script:asked = ''
+        (Invoke-ComputerAction -PSSession 'pss' -Action ForceShutdown -Users 'tom', 'eva').Error | Should -Be ''
+        $script:asked | Should -Be $Expected
     }
 
     It 'returns the error, and is broken only when the session is <State>' -ForEach @(

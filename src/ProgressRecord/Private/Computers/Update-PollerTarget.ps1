@@ -70,7 +70,8 @@ function Update-PollerTarget {
     }
     $Target.Failing = $failing
 
-    Add-CollectorSample -Collector $Target.Collector -NetBytes $Sample.NetBytes -DiskBytes $Sample.DiskBytes
+    Add-CollectorSample -Collector $Target.Collector -NetBytes $Sample.NetBytes -DiskBytes $Sample.DiskBytes -Failed:(-not $Sample.SpeedsRead)
+    if ($null -ne $Sample.SignedIn) { $Target.Collector.SignedIn = @{ Users = $Sample.SignedIn; Time = [datetime]::UtcNow } }
 
     foreach ($drive in $Sample.FreeSpace.Keys) {
         $Target.Collector.FreeSpace[$drive] = @{ Bytes = $Sample.FreeSpace[$drive]; Time = [datetime]::UtcNow }

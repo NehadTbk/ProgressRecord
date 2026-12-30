@@ -13,6 +13,9 @@ function New-ComputerPoller {
           - Name, Group, IntervalSeconds  from the config
           - WatchSpace              true when the rule LowDiskSpace is on for this PC, then the
                                     free space is read too
+          - WatchUsers              true when the rule ShutdownWhenDone is on for this PC, then
+                                    it is also read who is signed in
+          - TurnedOff               when the rule turned this PC off, or $null
           - CimSession, PSSession   the connections, $null until they are open
           - Job, JobStarted         the work that runs in the background now, one at most
           - LateLogged              true when that job was already logged as late
@@ -25,8 +28,10 @@ function New-ComputerPoller {
                                     logged when it is done. WaitSeconds is how long it may
                                     wait before it is dropped, 10 without it. Failed is a
                                     hashtable that remembers the last error, so the same one
-                                    is logged once
-          - Status                  online, offline or lost (Update-ComputerStatus)
+                                    is logged once. OnEnd is a script block that hears
+                                    how it ended: Done, Failed, or Maybe when the
+                                    connection broke. Message and Users go along to the PC
+          - Status                  online, offline, lost or off (Update-ComputerStatus)
           - Broken                  true when the PC has to be connected again
           - FirstRead               true until the first answer after connecting
           - NoSpeeds                true when the speeds also fail on a new connection
@@ -85,6 +90,8 @@ function New-ComputerPoller {
                     Group           = $computer.Group
                     IntervalSeconds = $computer.IntervalSeconds
                     WatchSpace      = [bool]$computer.Rules.LowDiskSpace.Enabled
+                    WatchUsers      = [bool]$computer.Rules.ShutdownWhenDone.Enabled
+                    TurnedOff       = $null
                     CimSession      = $null
                     PSSession       = $null
                     Job             = $null

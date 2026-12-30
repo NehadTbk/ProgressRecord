@@ -49,6 +49,9 @@ function New-PollerPool {
         'Get-BackgroundAnswer'         = ${function:Get-BackgroundAnswer}
         'Get-DeliveryOptimizationInfo' = ${function:Get-DeliveryOptimizationInfo}
         'Invoke-ComputerAction'        = ${function:Invoke-ComputerAction}
+        'Get-SignedInUser'             = ${function:Get-SignedInUser}
+        'Invoke-PcShutdown'            = ${function:Invoke-PcShutdown}
+        'Send-PcMessage'               = ${function:Send-PcMessage}
         'Invoke-BitsJobAction'         = ${function:Invoke-BitsJobAction}
         'Invoke-KeepAwakeTask'         = ${function:Invoke-KeepAwakeTask}
     }

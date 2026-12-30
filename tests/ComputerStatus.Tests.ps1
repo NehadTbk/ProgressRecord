@@ -42,6 +42,29 @@ Describe 'Update-ComputerStatus' {
         }
     }
 
+    It 'is off after the rule turned it off, and clears that when it answers again' {
+        $target = Get-TestTarget -Download 'Done'
+        $target.TurnedOff = Get-Date
+        # The PC still answers for a few seconds
+        Update-ComputerStatus -Target $target -Answered $true
+        $target.TurnedOff | Should -Not -BeNullOrEmpty
+        Update-ComputerStatus -Target $target -Answered $false -Reason 'x'
+        $target.Status | Should -Be 'off'
+        $target.State.Status | Should -Be 'off'
+        Update-ComputerStatus -Target $target -Answered $false -Reason 'x'
+        $target.Status | Should -Be 'off'
+        Update-ComputerStatus -Target $target -Answered $true
+        $target.Status | Should -Be 'online'
+        $target.TurnedOff | Should -BeNullOrEmpty
+    }
+
+    It 'does not count as turned off when it still answers after 90 seconds' {
+        $target = Get-TestTarget
+        $target.TurnedOff = (Get-Date).AddSeconds(-91)
+        Update-ComputerStatus -Target $target -Answered $true
+        $target.TurnedOff | Should -BeNullOrEmpty
+    }
+
     It 'goes from <From> to <To> when it <What> with a <Download> download' -ForEach @(
         @{ From = 'offline'; Answered = $true; What = 'answers'; Download = 'Downloading'; To = 'online' }
         @{ From = 'lost'; Answered = $true; What = 'answers'; Download = 'Downloading'; To = 'online' }

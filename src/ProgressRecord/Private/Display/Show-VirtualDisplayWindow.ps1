@@ -9,6 +9,9 @@ function Show-VirtualDisplayWindow {
         Until a line about that PC comes in, the details only show what the row knows,
         without the buttons.
 
+        While a rule counts down to turn a PC off, both screens have a button to keep it on.
+        The window comes to the front when that starts, otherwise nobody would see it in time.
+
         An error inside the window never shows the WinForms "unhandled exception" dialog:
         a normal error in the timer is kept in Sync.Error and the window keeps going, and
         an error that can't be handled (like Ctrl+C stopping PowerShell) ends the window
@@ -154,6 +157,17 @@ function Show-VirtualDisplayWindow {
         $script:cancelButton.Add_Click({ $script:sync.Commands.Enqueue("CANCEL $($script:shownId)") })
         $script:detailPanel.Controls.Add($script:cancelButton)
 
+        # On the place of the buttons for a download, those are never there during a countdown
+        $script:keepButton = [System.Windows.Forms.Button]::new()
+        $script:keepButton.Location = [System.Drawing.Point]::new(330, 204)
+        $script:keepButton.Size = [System.Drawing.Size]::new(138, 140)
+        $script:keepButton.Text = 'Keep on'
+        $script:keepButton.Font = $boldFont
+        $script:keepButton.Visible = $false
+        $script:keepButton.Add_Click({ $script:sync.Commands.Enqueue("KEEP $($script:shownPc)") })
+        $script:detailPanel.Controls.Add($script:keepButton)
+        $script:countingDown = $false
+
         # Under the graph, a warning of a rule can be a long text
         $script:noticeLabel = Add-FormLabel 12 352 456 $null
         $script:noticeLabel.ForeColor = [System.Drawing.Color]::Firebrick
@@ -177,6 +191,8 @@ function Show-VirtualDisplayWindow {
             $script:pauseButton.Visible = $view.ShowPause -or $view.ShowResume
             $script:pauseButton.Text = if ($view.ShowResume) { 'Resume' } else { 'Pause' }
             $script:cancelButton.Visible = $view.ShowCancel
+            $script:keepButton.Visible = $view.ShowKeepOn
+            if ($view.ShowKeepOn) { $script:keepButton.BringToFront() }
         }
 
         # Goes to the details of a PC, or to the overview with an empty name
@@ -217,6 +233,7 @@ function Show-VirtualDisplayWindow {
                 Download = Add-FormLabel 118 48 160 $null $panel
                 Eta      = Add-FormLabel 282 48 144 $null $panel
                 Notice   = Add-FormLabel 8 48 418 $null $panel
+                KeepOn   = [System.Windows.Forms.Button]::new()
             }
             $row.Notice.ForeColor = [System.Drawing.Color]::Firebrick
             $row.Notice.Visible = $false
@@ -236,6 +253,14 @@ function Show-VirtualDisplayWindow {
                         & $script:showScreen $this.Tag
                     })
             }
+            # After the loop: this button must not open the details
+            $row.KeepOn.Location = [System.Drawing.Point]::new(330, 28)
+            $row.KeepOn.Size = [System.Drawing.Size]::new(96, 40)
+            $row.KeepOn.Text = 'Keep on'
+            $row.KeepOn.Tag = $Pc
+            $row.KeepOn.Visible = $false
+            $row.KeepOn.Add_Click({ $script:sync.Commands.Enqueue("KEEP $($this.Tag)") })
+            $panel.Controls.Add($row.KeepOn)
             $script:rows[$Pc] = $row
         }
 
@@ -257,6 +282,19 @@ function Show-VirtualDisplayWindow {
                 $row.Notice.Text = $computer.NoticeText
                 $row.Notice.Visible = $computer.NoticeText -ne ''
                 foreach ($label in $row.Net, $row.Download, $row.Eta) { $label.Visible = $computer.NoticeText -eq '' }
+                $row.KeepOn.Visible = $computer.ShowKeepOn
+                # Otherwise they lie over the button
+                $row.Bar.Width = if ($computer.ShowKeepOn) { 312 } else { 414 }
+                $row.Notice.Width = if ($computer.ShowKeepOn) { 316 } else { 418 }
+            }
+            $counting = @($computers | Where-Object { $_.ShowKeepOn }).Count -gt 0
+            if ($counting -ne $script:countingDown) {
+                $script:countingDown = $counting
+                $script:form.TopMost = $counting
+                if ($counting) {
+                    if ($script:form.WindowState -eq 'Minimized') { $script:form.WindowState = 'Normal' }
+                    $script:form.Activate()
+                }
             }
         }
 

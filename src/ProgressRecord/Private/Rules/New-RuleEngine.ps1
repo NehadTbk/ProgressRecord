@@ -20,6 +20,7 @@ function New-RuleEngine {
           - Active     true when the action ran and the condition is still true
           - Undo       true when there is something to undo with Revert
           - DueAt      when the countdown ends, $null when none is running
+          - HeldAt     since when the countdown can't be checked, $null when it can
           - NextTry    not before this time, after an action or a revert that failed
           - RepeatAt   when an action with RepeatSeconds runs again
           - Problem    the last error of the condition, so it is logged once
@@ -77,6 +78,7 @@ function New-RuleEngine {
                         Active   = $false
                         Undo     = $false
                         DueAt    = $null
+                        HeldAt   = $null
                         NextTry  = [datetime]::MinValue
                         RepeatAt = [datetime]::MinValue
                         Problem  = $null

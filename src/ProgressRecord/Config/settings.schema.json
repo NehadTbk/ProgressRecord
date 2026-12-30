@@ -74,7 +74,7 @@
                   "enum": ["Shutdown", "Sleep"]
                 },
                 "CountdownSeconds": {
-                  "description": "Countdown on the display before the PC shuts down. Cancel stops it.",
+                  "description": "Countdown on the display before the PC shuts down. The Keep on button stops it.",
                   "type": "integer",
                   "minimum": 10,
                   "maximum": 600

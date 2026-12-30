@@ -37,12 +37,12 @@ function Update-Collector {
     $session = $Collector.Session
     $exclude = @($Collector.ExcludeAdapter)
 
-    $netBytes = Invoke-Safely -Source 'Collector network' -Default 0 -ScriptBlock {
+    $netBytes = Invoke-Safely -Source 'Collector network' -Default $null -ScriptBlock {
         Get-NetworkBytesPerSecond -CimSession $session -ExcludeAdapter $exclude
     }
-    $diskBytes = Invoke-Safely -Source 'Collector disk' -Default 0 -ScriptBlock {
+    $diskBytes = Invoke-Safely -Source 'Collector disk' -Default $null -ScriptBlock {
         Get-DiskWriteBytesPerSecond -CimSession $session
     }
 
-    Add-CollectorSample -Collector $Collector -NetBytes $netBytes -DiskBytes $diskBytes
+    Add-CollectorSample -Collector $Collector -NetBytes ([double]$netBytes) -DiskBytes ([double]$diskBytes) -Failed:($null -eq $netBytes -or $null -eq $diskBytes)
 }

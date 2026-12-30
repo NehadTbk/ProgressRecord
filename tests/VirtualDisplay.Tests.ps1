@@ -62,6 +62,15 @@ Describe 'Get-VirtualDisplayView' {
         (Get-VirtualDisplayView -Line (Get-TestLine)).NoticeText | Should -BeExactly ''
     }
 
+    It 'shows the Keep on button only during a countdown' {
+        $rows = @(@{ name = 'PC-A'; status = 'done'; net = 0; countdown = 0 }, @{ name = 'PC-B'; status = 'done'; net = 0; countdown = -1 })
+        $view = Get-VirtualDisplayView -Line (Get-TestLine -Change @{ countdown = 45; pcs = $rows })
+        $view.ShowKeepOn | Should -BeTrue
+        $view.Computers.ShowKeepOn | Should -Be @($true, $false)
+        (Get-VirtualDisplayView -Line (Get-TestLine -Change @{ countdown = -1 })).ShowKeepOn | Should -BeFalse
+        (Get-VirtualDisplayView -Line (Get-TestLine)).ShowKeepOn | Should -BeFalse
+    }
+
     It 'counts the total hours for a time over a day' {
         (Get-VirtualDisplayView -Line (Get-TestLine -Change @{ eta = 90061 })).EtaText | Should -Be '25:01:01 left'
     }
@@ -126,6 +135,7 @@ Describe 'Get-VirtualDisplayView' {
 
     It 'shows a <Status> PC with its last download but without a speed' -ForEach @(
         @{ Status = 'lost'; Text = 'Lost' }
+        @{ Status = 'off'; Text = 'Turned off' }
         @{ Status = 'offline'; Text = 'Offline' }
     ) {
         $change = @{ status = $Status; net = 0; dlDone = 512.0; dlTotal = 1024.0; eta = -1; actions = @() }

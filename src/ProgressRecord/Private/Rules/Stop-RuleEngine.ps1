@@ -36,7 +36,7 @@ function Stop-RuleEngine {
             $entry.Undo = $false
 
             $state = $computer.State
-            if (-not $computer.IsCentral -and $state.Status -in 'offline', 'lost') {
+            if (-not $computer.IsCentral -and $state.Status -in 'offline', 'lost', 'off') {
                 Write-ProgressRecordLog -Level Warning -Source "Rule $($entry.Rule.Name) on $($computer.Name)" -Message "Revert skipped, the PC doesn't answer"
                 continue
             }

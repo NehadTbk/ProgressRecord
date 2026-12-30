@@ -8,13 +8,14 @@ function Invoke-AgentRound {
 
         1. Takes a sample of the network and disk speed.
         2. Asks every adapter for its downloads.
-        3. Builds the state and looks at the rules of every PC (Invoke-RuleRound). When
-           PauseOnGameOrCall is on, it first checks for a game or call (Get-UserActivity). With
-           LowDiskSpace on, it reads the free space of the drives in use (Update-FreeSpace).
-        4. Builds the JSON line, with the last state of the other PCs, and sends it to the
+        3. Builds the state. When PauseOnGameOrCall or ShutdownWhenDone is on, it also checks
+           for a game or call (Get-UserActivity). With LowDiskSpace on, it reads the free space
+           of the drives in use (Update-FreeSpace).
+        4. Reads the buttons pressed on the display since the last round. Keep on goes to the
+           rules first, then these look at every PC (Invoke-RuleRound).
+        5. Builds the JSON line, with the last state of the other PCs, and sends it to the
            display.
-        5. Handles the buttons pressed on the display since the last round
-           (Invoke-DisplayCommand). In a dry run they are only logged.
+        6. Handles the other buttons (Invoke-DisplayCommand). In a dry run they are only logged.
 
         Every step runs through Invoke-Safely, so one failure (a broken adapter, a
         display that is gone) is logged and the rest of the round still runs.
@@ -108,9 +109,20 @@ function Invoke-AgentRound {
     )
     if ($RuleEngine) {
         $pauseSettings = $Computer.Rules.PauseOnGameOrCall
-        if ($state -and $pauseSettings.Enabled) {
+        # Without a game or call in it, the rule for the shutdown wouldn't wait for one
+        if ($state -and ($pauseSettings.Enabled -or $Computer.Rules.ShutdownWhenDone.Enabled)) {
             $state.Activity = Invoke-Safely -Source 'Activity' -ScriptBlock { Get-UserActivity -Settings $pauseSettings -Memory $ActivityMemory }
         }
+    }
+    $displaySource = "Display $($Display.Name)"
+    $commands = @(Invoke-Safely -Source $displaySource -Default @() -ScriptBlock { & $Display.Receive })
+    # Before the rules, otherwise a press in the last second of the countdown is too late. The
+    # other buttons change downloads, and the rules just got the state from before that
+    $keep, $others = $commands.Where({ $_ -match '^\s*KEEP\s' }, 'Split')
+    foreach ($command in $keep) {
+        Invoke-DisplayCommand -Command $command -Computers $computers -Selection $Selection -Source $displaySource -RuleEngine $RuleEngine -DryRun:$DryRun
+    }
+    if ($RuleEngine) {
         $null = Invoke-Safely -Source 'Rules' -ScriptBlock {
             Invoke-RuleRound -Engine $RuleEngine -Computers $computers -DryRun:$DryRun
         }
@@ -119,12 +131,10 @@ function Invoke-AgentRound {
         ConvertTo-ProgressRecordLine -Computers $computers -Selected $Selection.Name -DryRun:$DryRun
     }
 
-    $displaySource = "Display $($Display.Name)"
     if ($line) { $null = Invoke-Safely -Source $displaySource -ScriptBlock { & $Display.Send $line } }
-    $commands = @(Invoke-Safely -Source $displaySource -Default @() -ScriptBlock { & $Display.Receive })
 
-    foreach ($command in $commands) {
-        Invoke-DisplayCommand -Command $command -Computers $computers -Selection $Selection -Source $displaySource -DryRun:$DryRun
+    foreach ($command in $others) {
+        Invoke-DisplayCommand -Command $command -Computers $computers -Selection $Selection -Source $displaySource -RuleEngine $RuleEngine -DryRun:$DryRun
     }
 
     $state
