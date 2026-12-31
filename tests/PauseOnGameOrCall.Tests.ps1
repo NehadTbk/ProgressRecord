@@ -164,6 +164,7 @@ Describe 'New-PauseOnGameOrCallRule' {
         $script:jobs = [ordered]@{}
         $script:calls = [System.Collections.Generic.List[string]]::new()
         $script:broken = @()
+        $script:focus = 'a'
         # A fake BITS: a pause or resume changes the job
         $bits = @{
             Name     = 'Bits'
@@ -198,7 +199,9 @@ Describe 'New-PauseOnGameOrCallRule' {
                 Items    = @($script:jobs.Values | Where-Object { $_.Source -notin $Unread })
                 Unread   = $Unread
                 Activity = @{ Game = $Game; Call = $Call }
+                Focus    = $script:jobs[$script:focus]
             }
+            $script:state = $state
             Invoke-RuleRound -Engine $engine -Computers @(@{ Name = 'Central-PC'; State = $state }) -DryRun:$DryRun -Now $start.AddSeconds($Second) -WarningAction SilentlyContinue
         }
 
@@ -226,6 +229,33 @@ Describe 'New-PauseOnGameOrCallRule' {
         $script:calls | Should -Be @('Pause a', 'Resume a')
         Get-TestLog | Should -Match "\[Rule PauseOnGameOrCall\] Paused file-a, $Reason"
         Get-TestLog | Should -Match '\[Rule PauseOnGameOrCall\] Resumed file-a'
+    }
+
+    It 'shows what it paused the download for during a <What>, until it runs again' -ForEach @(
+        @{ What = 'game'; Busy = @{ Game = 't6zm' }; Text = 'Paused for t6zm' }
+        @{ What = 'call'; Busy = @{ Call = 'Discord' }; Text = 'Paused for a call in Discord' }
+        @{ What = 'game with a call'; Busy = @{ Game = 't6zm'; Call = 'Discord' }; Text = 'Paused for t6zm and a call in Discord' }
+    ) {
+        Add-TestJob 'a'
+        Step-Round 1 @Busy
+        $script:state.Notices | Should -HaveCount 0
+        Step-Round 2 @Busy
+        $script:state.Notices | Should -Be @($Text)
+        Step-Round 20
+        $script:state.Notices | Should -Be @($Text)
+        foreach ($second in 32..34) { Step-Round $second }
+        $script:jobs['a'].Status | Should -Be 'Downloading'
+        $script:state.Notices | Should -HaveCount 0
+    }
+
+    It 'shows no reason for a download that it did not pause' {
+        Add-TestJob 'a'
+        Add-TestJob 'mine' -Status 'Paused'
+        Add-TestJob 'game' -Source 'Steam'
+        foreach ($script:focus in 'mine', 'game') {
+            foreach ($second in 1..3) { Step-Round $second -Game 't6zm' }
+            $script:state.Notices | Should -HaveCount 0
+        }
     }
 
     It 'stays paused when the next match starts within 30 seconds' {

@@ -9,6 +9,8 @@ function Show-VirtualDisplayWindow {
         Until a line about that PC comes in, the details only show what the row knows,
         without the buttons.
 
+        Above the overview a green line tells which groups are done.
+
         While a rule counts down to turn a PC off, both screens have a button to keep it on.
         The window comes to the front when that starts, otherwise nobody would see it in time.
 
@@ -90,6 +92,17 @@ function Show-VirtualDisplayWindow {
         $script:dryRunLabel.TextAlign = 'TopRight'
         $script:dryRunLabel.ForeColor = [System.Drawing.Color]::DarkRed
         $script:dryRunLabel.Text = 'DRY RUN'
+
+        # Only there when a group is done, the rows then move down a little
+        $script:readyLabel = Add-FormLabel 12 42 456 $boldFont $form
+        $script:readyLabel.ForeColor = [System.Drawing.Color]::SeaGreen
+        $script:readyLabel.AutoEllipsis = $true
+        $script:showReady = {
+            $show = $script:readyLabel.Text -ne ''
+            $script:readyLabel.Visible = $show -and $script:shownPc -eq ''
+            $top = if ($show) { 68 } else { 44 }
+            if ($script:overviewPanel.Top -ne $top) { $script:overviewPanel.SetBounds(0, $top, 480, 430 - $top) }
+        }
 
         # Everything on the PC counts in this speed, so it can be high while the download is paused
         $netCaption = Add-FormLabel 12 34 300 $null
@@ -214,6 +227,7 @@ function Show-VirtualDisplayWindow {
             $script:titleLabel.Text = if ($detail) { $Pc } else { 'All PCs' }
             $script:detailPanel.Visible = $detail
             $script:overviewPanel.Visible = -not $detail
+            & $script:showReady
         }
 
         $script:addRow = {
@@ -328,6 +342,8 @@ function Show-VirtualDisplayWindow {
                     }
                     if ($newest) {
                         $script:dryRunLabel.Visible = $newest.DryRun
+                        $script:readyLabel.Text = $newest.ReadyText
+                        & $script:showReady
                         & $script:showOverview $newest.Computers
                         if ($script:shownPc -and $newest.Pc -eq $script:shownPc) {
                             & $script:showView $newest

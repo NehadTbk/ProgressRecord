@@ -12,7 +12,8 @@ function Invoke-AgentRound {
            for a game or call (Get-UserActivity). With LowDiskSpace on, it reads the free space
            of the drives in use (Update-FreeSpace).
         4. Reads the buttons pressed on the display since the last round. Keep on goes to the
-           rules first, then these look at every PC (Invoke-RuleRound).
+           rules first, then these look at every PC (Invoke-RuleRound). After that it is
+           known which groups are ready (Update-GroupNotice).
         5. Builds the JSON line, with the last state of the other PCs, and sends it to the
            display.
         6. Handles the other buttons (Invoke-DisplayCommand). In a dry run they are only logged.
@@ -127,8 +128,9 @@ function Invoke-AgentRound {
             Invoke-RuleRound -Engine $RuleEngine -Computers $computers -DryRun:$DryRun
         }
     }
+    $ready = if ($RuleEngine) { Invoke-Safely -Source 'Groups' -ScriptBlock { Update-GroupNotice -Engine $RuleEngine } }
     $line = Invoke-Safely -Source 'Agent' -ScriptBlock {
-        ConvertTo-ProgressRecordLine -Computers $computers -Selected $Selection.Name -DryRun:$DryRun
+        ConvertTo-ProgressRecordLine -Computers $computers -Selected $Selection.Name -Ready $ready -DryRun:$DryRun
     }
 
     if ($line) { $null = Invoke-Safely -Source $displaySource -ScriptBlock { & $Display.Send $line } }

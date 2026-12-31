@@ -464,6 +464,12 @@ Describe 'The rules in the agent' {
         Mock Start-Sleep { }
     }
 
+    It 'sends the groups that are ready to the display' {
+        Mock Update-GroupNotice { 'Office ready' }
+        Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1
+        ($script:display.Lines[0] | ConvertFrom-Json).ready | Should -Be 'Office ready'
+    }
+
     It 'runs a rule once, and undoes it before the connections are closed' {
         Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 3
         $script:calls | Should -Be @('Action', 'Revert', 'Close connections')

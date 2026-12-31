@@ -23,7 +23,9 @@ function ConvertTo-ProgressRecordLine {
                      there is none
             countdown  seconds left before a rule turns this PC off. The display then shows a
                      button to keep it on, which sends KEEP with the name of the PC
-            pc       name of the PC all the keys above are about
+            ready    the groups that are done, like 'Office ready, 1 PC offline'. With more
+                     than one group there is '; ' between them. Empty when there is none
+            pc       name of the PC the keys above are about, except dryRun and ready
             pcs      every PC, for the overview: name, group, status, net, dlDone, dlTotal,
                      eta, notice and countdown, always in the order of the config
 
@@ -40,6 +42,9 @@ function ConvertTo-ProgressRecordLine {
         The name of the PC to show the details of. Without it, or with an unknown name,
         that is the first PC.
 
+    .PARAMETER Ready
+        The text of the groups that are done (Update-GroupNotice).
+
     .PARAMETER DryRun
         Dry run: the display shows that actions are only logged.
 
@@ -54,6 +59,8 @@ function ConvertTo-ProgressRecordLine {
         [object[]]$Computers,
 
         [string]$Selected,
+
+        [string]$Ready,
 
         [switch]$DryRun
     )
@@ -105,6 +112,7 @@ function ConvertTo-ProgressRecordLine {
         dryRun  = [bool]$DryRun
         notice  = $shown.notice
         countdown = $shown.countdown
+        ready   = $Ready
         pc      = $shown.name
         pcs     = $rows
     }

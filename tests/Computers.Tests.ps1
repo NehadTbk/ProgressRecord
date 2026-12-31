@@ -10,7 +10,7 @@ BeforeAll {
 
 Describe 'Get-ProgressRecordComputer' {
     BeforeEach {
-        # The example config: Central-PC in Central, PR-VM01 in Classroom
+        # The example config: Central-PC in Central, PR-VM01 in Office
         $config = Get-Content -Path $examplePath -Raw | ConvertFrom-Json
     }
 
@@ -18,7 +18,7 @@ Describe 'Get-ProgressRecordComputer' {
         $computers = @(Get-ProgressRecordComputer -Config $config)
         $computers | Should -HaveCount 2
         $computers.Name | Should -Be @('Central-PC', 'PR-VM01')
-        $computers.Group | Should -Be @('Central', 'Classroom')
+        $computers.Group | Should -Be @('Central', 'Office')
     }
 
     It 'gives every PC the rules of its own group' {
@@ -30,7 +30,7 @@ Describe 'Get-ProgressRecordComputer' {
     }
 
     It 'gives two PCs in the same group the same rules' {
-        $config.Computers += [pscustomobject]@{ Name = 'PR-VM02'; Group = 'Classroom' }
+        $config.Computers += [pscustomobject]@{ Name = 'PR-VM02'; Group = 'Office' }
         $computers = @(Get-ProgressRecordComputer -Config $config)
         $computers[2].Name | Should -Be 'PR-VM02'
         $computers[2].Rules | Should -Be $computers[1].Rules
@@ -38,10 +38,10 @@ Describe 'Get-ProgressRecordComputer' {
 
     It 'puts the central PC first and keeps the order of the others' {
         $config.Computers = @(
-            [pscustomobject]@{ Name = 'PC-C'; Group = 'Classroom' }
-            [pscustomobject]@{ Name = 'PC-A'; Group = 'Classroom'; IsCentral = $false }
+            [pscustomobject]@{ Name = 'PC-C'; Group = 'Office' }
+            [pscustomobject]@{ Name = 'PC-A'; Group = 'Office'; IsCentral = $false }
             [pscustomobject]@{ Name = 'Central-PC'; Group = 'Central'; IsCentral = $true }
-            [pscustomobject]@{ Name = 'PC-B'; Group = 'Classroom' }
+            [pscustomobject]@{ Name = 'PC-B'; Group = 'Office' }
         )
         $computers = @(Get-ProgressRecordComputer -Config $config)
         $computers.Name | Should -Be @('Central-PC', 'PC-C', 'PC-A', 'PC-B')

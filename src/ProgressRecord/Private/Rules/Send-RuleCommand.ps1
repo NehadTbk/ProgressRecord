@@ -5,7 +5,8 @@ function Send-RuleCommand {
 
     .DESCRIPTION
         A button for a download goes to its adapter (Invoke-DisplayCommand). Some rules also
-        have to know it, for example that a download was cancelled and didn't just finish.
+        have to know it, for example that a download was cancelled and didn't just finish. So
+        does the notice of the group (Update-GroupNotice).
 
     .PARAMETER Engine
         The rules from New-RuleEngine.
@@ -41,6 +42,7 @@ function Send-RuleCommand {
     )
 
     $computer = $Engine.Computers | Where-Object { $_.Name -eq $ComputerName } | Select-Object -First 1
+    if ($Action -eq 'Cancel' -and $computer.Done.Cancelled) { $computer.Done.Cancelled[$Key] = $true }
     foreach ($entry in $computer.Rules) {
         if ($entry.Rule.Command) {
             $null = Invoke-Safely -Source "Rule $($entry.Rule.Name)" -ScriptBlock { & $entry.Rule.Command $Action $Key }

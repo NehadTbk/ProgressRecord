@@ -17,6 +17,8 @@ function Get-VirtualDisplayView {
         NetMbps (also for the graph of that PC), NetText, DownloadText, DownloadPercent,
         EtaText, NoticeText and ShowKeepOn.
 
+        ReadyText names the groups that are done, for the overview.
+
         Numbers use a decimal point, the same as on the ESP32.
 
     .PARAMETER Line
@@ -118,6 +120,7 @@ function Get-VirtualDisplayView {
         InstallPercent  = -1
         EtaText         = ''
         NoticeText      = ''
+        ReadyText       = ''
         ShowKeepOn      = $false
         ShowPause       = $false
         ShowResume      = $false
@@ -150,6 +153,7 @@ function Get-VirtualDisplayView {
     $view.Name = [string]$data.name
     $view.Id = [string]$data.id
     $view.DryRun = [bool]$data.dryRun
+    $view.ReadyText = [string]$data.ready
 
     if ([double]$data.install -ge 0) {
         $view.InstallPercent = [int][math]::Min(100, [double]$data.install)

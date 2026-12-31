@@ -62,6 +62,11 @@ Describe 'Get-VirtualDisplayView' {
         (Get-VirtualDisplayView -Line (Get-TestLine)).NoticeText | Should -BeExactly ''
     }
 
+    It 'shows which groups are ready' {
+        (Get-VirtualDisplayView -Line (Get-TestLine -Change @{ ready = 'Office ready' })).ReadyText | Should -BeExactly 'Office ready'
+        (Get-VirtualDisplayView -Line (Get-TestLine)).ReadyText | Should -BeExactly ''
+    }
+
     It 'shows the Keep on button only during a countdown' {
         $rows = @(@{ name = 'PC-A'; status = 'done'; net = 0; countdown = 0 }, @{ name = 'PC-B'; status = 'done'; net = 0; countdown = -1 })
         $view = Get-VirtualDisplayView -Line (Get-TestLine -Change @{ countdown = 45; pcs = $rows })

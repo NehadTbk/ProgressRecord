@@ -1,7 +1,8 @@
 function Update-DoneMemory {
     <#
     .SYNOPSIS
-        Keeps track of whether the downloads of a PC are done, for the rule ShutdownWhenDone.
+        Keeps track of whether the downloads of a PC are done, for the rule ShutdownWhenDone
+        and the notice of a group (Update-GroupNotice).
 
     .DESCRIPTION
         Compares the downloads with the last time. The memory is a hashtable that gets:

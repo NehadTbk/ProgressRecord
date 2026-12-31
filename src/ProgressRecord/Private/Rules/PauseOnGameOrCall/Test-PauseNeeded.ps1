@@ -14,6 +14,8 @@ function Test-PauseNeeded {
 
         - Hold      the progress items to hold
         - Reason    the game or the program of the call, for the log
+        - Notice    why the download on the display is paused, or $null when this rule didn't
+                    pause that one
         - LastSeen  when the game or call was last seen
 
     .PARAMETER State
@@ -75,6 +77,7 @@ function Test-PauseNeeded {
     if ($busy) {
         $Memory.LastSeen = $Now
         $Memory.Reason = @(if ($game) { "$game runs" }; if ($call) { "$call uses the microphone" }) -join ' and '
+        $Memory.Cause = @(if ($game) { $game }; if ($call) { "a call in $call" }) -join ' and '
     }
     elseif ($Memory.LastSeen -and $Memory.LastSeen -gt $Now) {
         # The clock was set back
@@ -97,5 +100,11 @@ function Test-PauseNeeded {
         $Pauses.LeftAlone.Remove($rule)
     }
     $Memory.Hold = $hold.ToArray()
+
+    # Only about the one on the display: it can also show a Steam download that just goes on
+    $focus = $State.Focus
+    $known = if ($focus) { $Pauses.Paused["$($focus.Source)|$($focus.Id)"] }
+    $Memory.Notice = if ($known -and $focus.Status -eq 'Paused' -and $rule -in $known.Reasons) { "Paused for $($Memory.Cause)" }
+
     $hold.Count -gt 0 -or (Test-PausedByRule -Memory $Pauses -Rule $rule)
 }

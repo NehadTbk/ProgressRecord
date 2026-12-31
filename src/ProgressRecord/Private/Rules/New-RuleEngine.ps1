@@ -8,12 +8,17 @@ function New-RuleEngine {
         that breaks the contract is logged and skipped, the others still run.
 
         Returns a hashtable for Invoke-RuleRound and Stop-RuleEngine. LastRound is the time of
-        the last round, and Computers holds one hashtable per PC:
+        the last round, Groups what Update-GroupNotice remembers per group, and Computers
+        holds one hashtable per PC:
 
         - Name       the name of the PC
+        - Group      the name of its group
         - IsCentral  true for the PC the agent runs on
         - State      the last state the rules looked at, $null before the first one
         - Ready      whether the PC and all its download sources could be read in the last round
+        - Done       whether its downloads are done, for Update-GroupNotice (Update-DoneMemory).
+                     The rule ShutdownWhenDone has its own, that starts again after Keep on
+        - WithButtons  the names of its adapters that can pause and resume
         - Rules      one hashtable per rule:
           - Rule       the rule itself
           - Wanted     what the condition said the last time
@@ -54,6 +59,7 @@ function New-RuleEngine {
     $definitions = @(Get-RuleDefinition)
     @{
         LastRound = $null
+        Groups    = @{}
         Computers = @(foreach ($computer in $Computers) {
                 $target = $Targets | Where-Object { $_.Name -eq $computer.Name } | Select-Object -First 1
                 $pauses = if ($target.Collector.Pauses) { $target.Collector.Pauses } else { @{ Paused = @{}; LeftAlone = @{} } }
@@ -89,7 +95,16 @@ function New-RuleEngine {
                 if ($rules) {
                     Write-ProgressRecordLog -Source 'Rules' -Message "Rules on $($computer.Name): $($rules.Rule.Name -join ', ')"
                 }
-                @{ Name = $computer.Name; IsCentral = [bool]$computer.IsCentral; State = $null; Ready = $false; Rules = $rules }
+                @{
+                    Name        = $computer.Name
+                    Group       = [string]$computer.Group
+                    IsCentral   = [bool]$computer.IsCentral
+                    State       = $null
+                    Ready       = $false
+                    Done        = @{}
+                    WithButtons = @((Get-PausableAdapter -Adapters $target.Adapters).Keys)
+                    Rules       = $rules
+                }
             })
     }
 }

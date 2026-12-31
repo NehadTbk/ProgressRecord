@@ -11,6 +11,8 @@ function New-PauseOnGameOrCallRule {
         can pause and resume take part, so that is BITS. Steam pauses its own downloads
         during a game.
 
+        The display then says why, like 'Paused for Rogue Trader'.
+
         When the agent stops, the downloads are resumed right away. After a crash they stay
         paused, until the user resumes them.
 
@@ -68,5 +70,6 @@ function New-PauseOnGameOrCallRule {
             & $pause @call -Hold $memory.Hold -Reason $memory.Reason -Unread $State.Unread -Now $memory.Now
         }.GetNewClosure()
         Revert        = { & $pause @call }.GetNewClosure()
+        Notice        = { $memory.Notice }.GetNewClosure()
     }
 }

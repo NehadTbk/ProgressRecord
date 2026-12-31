@@ -32,7 +32,7 @@
       }
     },
     {
-      "Name": "Classroom",
+      "Name": "Office",
       "Rules": {
         "ShutdownWhenDone": {
           "Enabled": true,
@@ -65,7 +65,7 @@
     },
     {
       "Name": "PR-VM01",
-      "Group": "Classroom"
+      "Group": "Office"
     }
   ]
 }
