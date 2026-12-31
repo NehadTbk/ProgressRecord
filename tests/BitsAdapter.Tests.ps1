@@ -76,6 +76,14 @@ Describe 'Get-BitsJobInfo' {
         (Get-BitsJobInfo).Drive | Should -BeNullOrEmpty
     }
 
+    It 'gives every drive that the files of one job go to' {
+        $job = Get-FakeBitsJob
+        $job.FileList = @('C:\a.dat', 'd:\b.dat', '\\server\share\c.dat', 'C:\d.dat' | ForEach-Object { [pscustomobject]@{ LocalName = $_ } })
+        Mock Get-BitsTransfer { $job }
+        (Get-BitsJobInfo).Drive | Should -Be @('C:', 'D:')
+        (New-ProgressItem -Id 'a' -Source 'Bits' -Status Downloading -BytesDone 1 -Speed 1 -IsDone $false -Drive (Get-BitsJobInfo).Drive).Drive | Should -Be @('C:', 'D:')
+    }
+
     It 'turns the largest UInt64 into an unknown size' {
         Mock Get-BitsTransfer { Get-FakeBitsJob -Total $unknownSize }
         (Get-BitsJobInfo).BytesTotal | Should -BeNullOrEmpty

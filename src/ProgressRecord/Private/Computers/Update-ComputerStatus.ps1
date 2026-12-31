@@ -62,15 +62,8 @@ function Update-ComputerStatus {
     }
 
     if ($before -eq 'online') {
-        $withButtons = @($Target.Adapters | Where-Object { @($_.Supports).Count -gt 0 } | ForEach-Object { $_.Name })
-        $unfinished = @($Target.Items | Where-Object {
-                $_.Status -eq 'Downloading' -or ($_.Status -in 'Waiting', 'Paused' -and $_.Source -in $withButtons)
-            })
-        $Target.Status = if ($Target.TurnedOff) { 'off' } elseif ($unfinished) { 'lost' } else { 'offline' }
-        $message = if ($Target.TurnedOff) { 'Turned off' } elseif ($unfinished) { "Lost during a download: $Reason" } else { "Offline: $Reason" }
-        Write-ProgressRecordLog -Level $(if ($Target.TurnedOff) { 'Info' } else { 'Warning' }) -Source $source -Message $message
-
-        # Never kept for later: a cancel could then still happen an hour after the press
+        # Never kept for later: a cancel could then still happen an hour after the press. Before
+        # the new status, because the end of a shutdown fills in TurnedOff
         while ($Target.ActionQueue.Count -gt 0) {
             $action = $Target.ActionQueue.Dequeue()
             $end = if ($action.Started) { 'got no answer, it may have worked' }
@@ -78,6 +71,14 @@ function Update-ComputerStatus {
             if ($action.OnEnd) { & $action.OnEnd $(if ($action.Started) { 'Maybe' } else { 'Failed' }) }
             Write-ProgressRecordLog -Level Warning -Source $action.Source -Message "$($action.Action) $end" -Data $(if ($action.Id) { [ordered]@{ Id = $action.Id } })
         }
+
+        $withButtons = @($Target.Adapters | Where-Object { @($_.Supports).Count -gt 0 } | ForEach-Object { $_.Name })
+        $unfinished = @($Target.Items | Where-Object {
+                $_.Status -eq 'Downloading' -or ($_.Status -in 'Waiting', 'Paused' -and $_.Source -in $withButtons)
+            })
+        $Target.Status = if ($Target.TurnedOff) { 'off' } elseif ($unfinished) { 'lost' } else { 'offline' }
+        $message = if ($Target.TurnedOff) { 'Turned off' } elseif ($unfinished) { "Lost during a download: $Reason" } else { "Offline: $Reason" }
+        Write-ProgressRecordLog -Level $(if ($Target.TurnedOff) { 'Info' } else { 'Warning' }) -Source $source -Message $message
     }
 
     if ($Target.State) {

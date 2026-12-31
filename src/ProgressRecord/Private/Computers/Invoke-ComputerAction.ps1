@@ -29,9 +29,13 @@ function Invoke-ComputerAction {
     .PARAMETER Message
         The text, only for Message.
 
+    .PARAMETER Seconds
+        How long the message stays on the screen, only for Message.
+
     .PARAMETER Users
-        Who got the message, only for ForceShutdown. When someone else is signed in by now, it
-        becomes a normal shutdown, and Windows refuses that.
+        Who got the message, only for ForceShutdown and Sleep. When someone else is signed in by
+        now, ForceShutdown becomes a normal shutdown, and Windows refuses that. Windows never
+        refuses Sleep, so that one fails here.
 
     .EXAMPLE
         $answer = Invoke-ComputerAction -PSSession $sessions.PSSession -Id $jobId -Action Pause
@@ -50,6 +54,8 @@ function Invoke-ComputerAction {
 
         [string]$Message = '',
 
+        [int]$Seconds = 60,
+
         [string[]]$Users = @()
     )
 
@@ -62,17 +68,21 @@ function Invoke-ComputerAction {
             $arguments = @(if ($Action -eq 'KeepAwake') { 'Start' } else { 'Stop' })
         }
         elseif ($Action -eq 'Message') {
-            $code = [scriptblock]::Create("param(`$Text) `$ErrorActionPreference = 'Stop'; & { ${function:Send-PcMessage} } -Text `$Text")
-            $arguments = @($Message)
+            $code = [scriptblock]::Create("param(`$Text, `$Seconds) `$ErrorActionPreference = 'Stop'; & { ${function:Send-PcMessage} } -Text `$Text -Seconds `$Seconds")
+            $arguments = $Message, $Seconds
         }
         elseif ($Action -eq 'ForceShutdown') {
             $code = [scriptblock]::Create("param(`$Users) `$ErrorActionPreference = 'Stop'; `$new = & { ${function:Get-SignedInUser} } | Where-Object { `$_ -notin `$Users }; & { ${function:Invoke-PcShutdown} } -Action `$(if (`$new) { 'Shutdown' } else { 'ForceShutdown' })")
             # The comma keeps it one argument
             $arguments = , $Users
         }
-        elseif ($Action -in 'Shutdown', 'Sleep') {
-            $code = [scriptblock]::Create("param(`$Action) `$ErrorActionPreference = 'Stop'; & { ${function:Invoke-PcShutdown} } -Action `$Action")
-            $arguments = @($Action)
+        elseif ($Action -eq 'Sleep') {
+            $code = [scriptblock]::Create("param(`$Users) `$ErrorActionPreference = 'Stop'; `$new = @(& { ${function:Get-SignedInUser} } | Where-Object { `$_ -notin `$Users }); if (`$new) { throw `"`$(`$new -join ' and ') is signed in now`" }; & { ${function:Invoke-PcShutdown} } -Action Sleep")
+            $arguments = , $Users
+        }
+        elseif ($Action -eq 'Shutdown') {
+            $code = [scriptblock]::Create("`$ErrorActionPreference = 'Stop'; & { ${function:Invoke-PcShutdown} } -Action Shutdown")
+            $arguments = @()
         }
         else {
             $code = [scriptblock]::Create("param(`$Id, `$Action) `$ErrorActionPreference = 'Stop'; & { ${function:Invoke-BitsJobAction} } -Id `$Id -Action `$Action -AllUsers")

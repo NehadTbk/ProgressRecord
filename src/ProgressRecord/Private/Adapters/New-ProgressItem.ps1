@@ -49,7 +49,7 @@ function New-ProgressItem {
         The user the download belongs to, for example 'PC\user'.
 
     .PARAMETER Drive
-        The drive it is saved on, for example 'C:'.
+        The drive it is saved on, for example 'C:'. Can be more than one.
 
     .EXAMPLE
         New-ProgressItem -Id 'a1b2' -Source 'Bits' -Status Downloading -BytesDone 1MB -Speed 250KB -IsDone $false -BytesTotal 4MB
@@ -95,7 +95,7 @@ function New-ProgressItem {
 
         [string]$Owner,
 
-        [string]$Drive
+        [string[]]$Drive
     )
 
     if ($null -eq $Percent -and $BytesTotal -gt 0) {

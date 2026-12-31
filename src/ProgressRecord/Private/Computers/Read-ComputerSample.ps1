@@ -80,11 +80,13 @@ function Read-ComputerSample {
     $sample.SpeedsRead = $sample.Errors.Count -eq 0
 
     if ($Drives) {
-        try { $sample.FreeSpace = Get-DriveFreeSpace -CimSession $CimSession -Drives $Drives }
-        catch {
-            foreach ($drive in $Drives) { $sample.FreeSpace[$drive] = $null }
-            $sample.Errors += "free space: $($_.Exception.Message)"
+        # One by one, so a drive that fails doesn't hide the others
+        $problems = foreach ($drive in $Drives) {
+            $sample.FreeSpace[$drive] = $null
+            try { $sample.FreeSpace[$drive] = (Get-DriveFreeSpace -CimSession $CimSession -Drives $drive)[$drive] }
+            catch { "$drive $($_.Exception.Message)" }
         }
+        if ($problems) { $sample.Errors += "free space: $($problems -join ', ')" }
     }
     else { $sample.Pending += 'free space' }
 

@@ -11,7 +11,8 @@ function Stop-ComputerPoller {
 
         In between, the actions with OnStop are sent, so a rule can still undo what it did on
         another PC. All PCs together get ActionMilliseconds for that. The other actions that
-        wait are dropped.
+        wait are dropped. When another action still runs on that PC, like the pause before a
+        resume, it gets at most half of that time to finish first.
 
         Doesn't wait longer for a PC that doesn't answer, because Windows can keep trying
         for 4 minutes. Its connections are left to close by themselves.
@@ -75,6 +76,13 @@ function Stop-ComputerPoller {
         })
     Wait-PollerJob -Jobs $running -Milliseconds $WaitMilliseconds
 
+    $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+    # Not all of the time, a PC that hangs would leave nothing for the others
+    $first = @(foreach ($target in $Poller.Targets) {
+            if ($target.Job.Action -and ($target.ActionQueue | Where-Object { $_.OnStop -and -not $_.Started })) { $target.Job }
+        })
+    Wait-PollerJob -Jobs $first -Milliseconds ($ActionMilliseconds / 2)
+
     $busy = $false
     $open = @(foreach ($target in $Poller.Targets) {
             $sessions = [System.Collections.Generic.List[object]]::new()
@@ -119,7 +127,6 @@ function Stop-ComputerPoller {
         })
 
     # One by one per PC, because a PSSession does one thing at a time
-    $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
     while ($waiting = @($open | Where-Object { $_.Last })) {
         foreach ($computer in $waiting) {
             $action = $computer.Last[0]

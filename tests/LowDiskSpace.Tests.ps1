@@ -98,7 +98,7 @@ Describe 'New-LowDiskSpaceRule' {
         }
 
         function Add-TestJob {
-            param([string]$Id, [string]$Status = 'Downloading', [string]$Drive = 'C:', [string]$Source = 'Bits', [string]$Owner = $script:owner)
+            param([string]$Id, [string]$Status = 'Downloading', [string[]]$Drive = 'C:', [string]$Source = 'Bits', [string]$Owner = $script:owner)
             $script:jobs[$Id] = [pscustomobject]@{ Id = $Id; Name = "file-$Id"; Source = $Source; Status = $Status; Owner = $Owner; Drive = $Drive }
         }
 
@@ -176,6 +176,15 @@ Describe 'New-LowDiskSpaceRule' {
         $script:free['E:'] = 60
         foreach ($second in 7..10) { Step-Round $second }
         $script:calls | Should -Be @('Pause b', 'Pause a', 'Resume b')
+    }
+
+    It 'pauses a download to two drives when one of them is low' {
+        Add-TestJob 'a' -Drive 'C:', 'E:'
+        Add-TestJob 'b' -Drive 'C:'
+        $script:free['E:'] = 1
+        foreach ($second in 1..3) { Step-Round $second }
+        $script:calls | Should -Be @('Pause a')
+        $script:state.Notices | Should -Be 'Low disk space on E: 1.0 GB free'
     }
 
     It 'only warns for <What>' -ForEach @(

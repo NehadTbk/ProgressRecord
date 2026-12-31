@@ -97,6 +97,15 @@ Describe 'Get-MicrophoneProgram' {
         Mock Get-MicrophoneProcessId { }
         Get-MicrophoneProgram -Processes $processes -IgnoreProcesses $null | Should -BeNullOrEmpty
     }
+
+    It 'fails when a microphone can not be read, unless another one has a call' {
+        Mock Get-MicrophoneProcessId { [uint32]$script:id; Write-Error 'no answer' }
+        $script:id = 1
+        Get-MicrophoneProgram -Processes $processes | Should -Be 'Discord'
+        # Windows itself is no call
+        $script:id = 3
+        { Get-MicrophoneProgram -Processes $processes } | Should -Throw 'no answer'
+    }
 }
 
 Describe 'Microphone.cs' {
@@ -145,6 +154,16 @@ Describe 'Get-UserActivity' {
         # The other check still works
         $activity.Game | Should -Be 't6zm'
         [regex]::Matches((Get-TestLog), 'Could not check for a call: no audio service') | Should -HaveCount 1
+    }
+
+    It 'is unknown when the first check fails, until one works' {
+        Mock Get-MicrophoneProgram { throw 'no audio service' }
+        (Get-UserActivity -Settings $settings -Memory $memory -Now $start -WarningAction SilentlyContinue).Unknown | Should -BeTrue
+        (Get-UserActivity -Settings $settings -Memory $memory -Now $start.AddSeconds(1)).Unknown | Should -BeTrue
+        Mock Get-MicrophoneProgram { }
+        (Get-UserActivity -Settings $settings -Memory $memory -Now $start.AddSeconds(2)).Unknown | Should -BeFalse
+        Mock Get-MicrophoneProgram { throw 'no audio service' }
+        (Get-UserActivity -Settings $settings -Memory $memory -Now $start.AddSeconds(3) -WarningAction SilentlyContinue).Unknown | Should -BeFalse
     }
 
     It 'logs the same failure again after it worked in between' {
@@ -395,6 +414,17 @@ Describe 'New-PauseOnGameOrCallRule' {
         Step-Round 7200 -Game 't6zm'
         foreach ($second in 0..31) { Step-Round $second }
         $script:calls | Should -Be @('Pause a', 'Resume a')
+    }
+
+    It 'tries a resume that failed again in time when the clock is set back' {
+        Add-TestJob 'a'
+        Step-Round 7200 -Game 't6zm'
+        $script:broken = @('a')
+        foreach ($second in 7201..7232) { Step-Round $second }
+        $script:calls | Should -Be @('Pause a', 'Resume a')
+        $script:broken = @()
+        foreach ($second in 0..61) { Step-Round $second }
+        $script:calls | Should -Be @('Pause a', 'Resume a', 'Resume a')
     }
 
     It 'is ignored on another PC, and logs that once' {

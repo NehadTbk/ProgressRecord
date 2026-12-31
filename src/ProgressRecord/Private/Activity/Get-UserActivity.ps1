@@ -8,7 +8,8 @@ function Get-UserActivity {
 
         - Game  the name of the game that runs, or $null
         - Call  the programs that use a microphone, or $null
-        - Unknown  true when one of the two could not be checked for more than a minute
+        - Unknown  true when one of the two could not be checked for more than a minute, or
+                   was never checked yet
 
         A check that fails is logged once. Its last answer then still counts for a minute, so
         one failure doesn't end a game. After that it counts as nothing, otherwise a download
@@ -53,7 +54,7 @@ function Get-UserActivity {
 
     $activity = @{ Unknown = $false }
     foreach ($name in $checks.Keys) {
-        if (-not $Memory[$name]) { $Memory[$name] = @{ Answer = $null; Time = $Now; Problem = $null } }
+        if (-not $Memory[$name]) { $Memory[$name] = @{ Answer = $null; Time = $null; Problem = $null } }
         $last = $Memory[$name]
         try {
             $ErrorActionPreference = 'Stop'
@@ -68,9 +69,9 @@ function Get-UserActivity {
                 $last.Problem = $problem
                 Write-ProgressRecordLog -Level Warning -Source 'Activity' -Message "Could not check for a $($name.ToLowerInvariant()): $problem"
             }
+            $age = if ($last.Time) { ($Now - $last.Time).TotalSeconds }
             # Below 0 the clock was set back
-            $age = ($Now - $last.Time).TotalSeconds
-            if ($age -lt 0 -or $age -gt $keepSeconds) {
+            if ($null -eq $age -or $age -lt 0 -or $age -gt $keepSeconds) {
                 $last.Answer = $null
                 $activity.Unknown = $true
             }

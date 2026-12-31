@@ -5,7 +5,8 @@ function Send-PcMessage {
 
     .DESCRIPTION
         Uses WTSSendMessage. A normal window from a remote session would open on a screen that
-        nobody can see. The message closes by itself, and nothing waits for an answer.
+        nobody can see. The message closes by itself, and nothing waits for an answer. It is an
+        error when nobody is signed in, because then nobody saw it.
 
         This function runs on the other PCs inside Invoke-Command. That is why it is written
         for Windows PowerShell 5.1.
@@ -38,7 +39,8 @@ public static extern bool WTSSendMessage(IntPtr server, int session, string titl
     $title = 'ProgressRecord'
     # A warning icon, on top of the other windows
     $style = 0x40030
-    $sessions = Get-CimInstance -ClassName Win32_Process -Filter "Name='explorer.exe'" -ErrorAction Stop | ForEach-Object { $_.SessionId } | Sort-Object -Unique
+    $sessions = @(Get-CimInstance -ClassName Win32_Process -Filter "Name='explorer.exe'" -ErrorAction Stop | ForEach-Object { $_.SessionId } | Sort-Object -Unique)
+    if ($sessions.Count -eq 0) { throw 'Nobody is signed in to show the message to' }
     foreach ($session in $sessions) {
         $answer = 0
         # The lengths are in bytes

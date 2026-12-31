@@ -34,8 +34,8 @@ BeforeAll {
 
     # A button press on the screen of this PC
     function Send-TestCommand {
-        param([object]$Target, [string]$Command = 'PAUSE job1', [switch]$DryRun)
-        Invoke-DisplayCommand -Command $Command -Computers $poller.Targets -Selection @{ Name = $Target.Name } -Source 'Display Test' -DryRun:$DryRun
+        param([object]$Target, [string]$Command = 'PAUSE job1', [switch]$DryRun, [object]$RuleEngine)
+        Invoke-DisplayCommand -Command $Command -Computers $poller.Targets -Selection @{ Name = $Target.Name } -Source 'Display Test' -DryRun:$DryRun -RuleEngine $RuleEngine
     }
 }
 
@@ -101,6 +101,42 @@ Describe 'Actions on other PCs' {
         Invoke-PollerRound -Poller $poller
         $heard.Worked | Should -Be 'Failed'
         $a.ActionQueue | Should -HaveCount 0
+    }
+
+    It 'does not send an action of a rule when the last read shows that it must not happen' {
+        $heard = @{}
+        $a.NextRead = [datetime]::MinValue
+        Invoke-PollerRound -Poller $poller
+        $a.ActionQueue.Enqueue(@{
+                Action = 'Shutdown'; Id = ''; Source = 'Rule'; Time = Get-Date; Started = $false; WaitSeconds = 10
+                OnEnd = { param($Worked) $heard.Worked = $Worked }.GetNewClosure(); Blocker = { if ($a.Items.Id -eq 'new') { 'a new download started' } }
+            })
+        Complete-TestJob -Target $a -Answer (Get-TestSample -Jobs @(Get-TestJobInfo -Id 'new'))
+        Invoke-PollerRound -Poller $poller
+        $a.Job.Command | Should -Not -Be 'Invoke-ComputerAction'
+        $a.ActionQueue | Should -HaveCount 0
+        $heard.Worked | Should -Be 'Failed'
+        Get-TestLog | Should -Match 'Shutdown dropped, a new download started'
+    }
+
+    It 'sends how long a message must stay on the screen' {
+        $a.ActionQueue.Enqueue(@{ Action = 'Message'; Message = 'hi'; Seconds = 600; Id = ''; Source = 'Rule'; Time = Get-Date; Started = $false })
+        Invoke-PollerRound -Poller $poller
+        $a.Job.Parameters.Seconds | Should -Be 600
+    }
+
+    It 'tells the rules about a cancel only when the PC did it (<Error>)' -ForEach @(
+        @{ Error = ''; Known = $true }
+        @{ Error = 'Access is denied'; Known = $false }
+    ) {
+        $done = @{ Cancelled = @{} }
+        $engine = @{ Computers = @(@{ Name = 'PC-A'; Done = $done; Rules = @() }) }
+        Send-TestCommand -Target $a -Command 'CANCEL job1' -RuleEngine $engine
+        Invoke-PollerRound -Poller $poller
+        $done.Cancelled.Count | Should -Be 0
+        Complete-TestJob -Target $a -Answer @{ Done = -not $Error; Error = $Error; Broken = $false }
+        Invoke-PollerRound -Poller $poller
+        $done.Cancelled.ContainsKey('Bits|job1') | Should -Be $Known
     }
 
     It 'asks who is signed in only when the rule needs it and nothing downloads' {
@@ -373,6 +409,24 @@ Describe 'Actions on other PCs' {
         }
     }
 
+    It 'lets a pause that still runs finish before the resume that waits' {
+        $a.ActionQueue.Enqueue(@{ Action = 'Pause'; Id = 'job1'; Source = 'Rule'; Time = Get-Date; Started = $false })
+        Invoke-PollerRound -Poller $poller
+        $a.ActionQueue.Enqueue(@{ Action = 'Resume'; Id = 'job1'; Source = 'Rule'; Time = Get-Date; Started = $false; OnStop = $true })
+        # Ready after the short wait for the reads
+        $ready = [System.Diagnostics.Stopwatch]::StartNew()
+        $a.Job.Handle = [pscustomobject]@{} | Add-Member ScriptProperty IsCompleted { $ready.ElapsedMilliseconds -gt 500 }.GetNewClosure() -PassThru
+        $a.Job.Answer = @{ Done = $true }
+        $script:sent = [System.Collections.Generic.List[string]]::new()
+        Mock Start-PollerJob {
+            $script:sent.Add("$Command $($Parameters.Action)")
+            @{ Command = $Command; Handle = @{ IsCompleted = $true }; Answer = @{ Done = $true }; Failure = '' }
+        }
+        Stop-ComputerPoller -Poller $poller -WaitMilliseconds 100
+        $script:sent[0] | Should -Be 'Invoke-ComputerAction Resume'
+        Get-TestLog | Should -Match 'Resume done'
+    }
+
     It 'does not stop an action that still runs when the agent stops' {
         Send-TestCommand -Target $a
         Invoke-PollerRound -Poller $poller
@@ -426,6 +480,28 @@ Describe 'Invoke-ComputerAction' {
         $script:asked | Should -Be $Expected
     }
 
+    It 'does not put a PC to sleep where <Now> is signed in after a message to <Users>' -ForEach @(
+        @{ Now = 'ann'; Users = @(); Expected = 'ann is signed in now' }
+        @{ Now = 'ann, tom'; Users = @('tom'); Expected = 'ann is signed in now' }
+        @{ Now = 'tom'; Users = @('tom'); Expected = '' }
+        @{ Now = ''; Users = @(); Expected = '' }
+    ) {
+        $names = $Now
+        function Get-SignedInUser { $names -split ', ' | Where-Object { $_ } }
+        function Invoke-PcShutdown { param([string]$Action) $script:asked = $Action }
+        Mock Invoke-Command { & $ScriptBlock @ArgumentList } -RemoveParameterType Session
+        $script:asked = ''
+        (Invoke-ComputerAction -PSSession ([pscustomobject]@{ State = 'Opened' }) -Action Sleep -Users $Users).Error | Should -Be $Expected
+        $script:asked | Should -Be $(if ($Expected) { '' } else { 'Sleep' })
+    }
+
+    It 'keeps the message on the screen for the given time' {
+        function Send-PcMessage { param([string]$Text, [int]$Seconds) $script:shown = "$Text $Seconds" }
+        Mock Invoke-Command { & $ScriptBlock @ArgumentList } -RemoveParameterType Session
+        (Invoke-ComputerAction -PSSession 'pss' -Action Message -Message 'hi there' -Seconds 600).Error | Should -Be ''
+        $script:shown | Should -Be 'hi there 600'
+    }
+
     It 'returns the error, and is broken only when the session is <State>' -ForEach @(
         @{ State = 'Opened'; Broken = $false }
         @{ State = 'Broken'; Broken = $true }
@@ -435,5 +511,33 @@ Describe 'Invoke-ComputerAction' {
         $answer.Done | Should -BeFalse
         $answer.Error | Should -Be 'No BITS job with id job1'
         $answer.Broken | Should -Be $Broken
+    }
+}
+
+Describe 'Who is signed in on a PC' {
+    BeforeEach {
+        # Never a real message on the PC that runs the tests
+        $script:desktops = @([pscustomobject]@{ ProcessId = 10; SessionId = 1 }, [pscustomobject]@{ ProcessId = 20; SessionId = 2 })
+        $script:owners = @{ 10 = @{ Domain = 'PC-A'; User = 'alex' }; 20 = @{ Domain = 'WORK'; User = 'alex' } }
+        Mock Get-CimInstance { $script:desktops }
+        Mock Get-CimInstance { $script:still } -ParameterFilter { $Filter -match 'ProcessId=20' }
+        Mock Invoke-CimMethod { [pscustomobject]$script:owners[$InputObject.ProcessId] } -RemoveParameterType InputObject
+    }
+
+    It 'tells two users with the same name apart' {
+        Get-SignedInUser | Should -Be @('PC-A\alex', 'WORK\alex')
+    }
+
+    It 'is an error when the user of a desktop can not be read, but not when that just ended' {
+        $script:owners[20] = @{ Domain = $null; User = $null; ReturnValue = 2 }
+        $script:still = $script:desktops[1]
+        { Get-SignedInUser } | Should -Throw '*whose desktop process 20 is*'
+        $script:still = $null
+        Get-SignedInUser | Should -Be 'PC-A\alex'
+    }
+
+    It 'can not show a message when nobody is signed in' {
+        $script:desktops = @()
+        { Send-PcMessage -Text 'hi' } | Should -Throw 'Nobody is signed in*'
     }
 }

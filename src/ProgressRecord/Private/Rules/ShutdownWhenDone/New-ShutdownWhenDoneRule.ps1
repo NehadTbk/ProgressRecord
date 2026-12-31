@@ -17,7 +17,10 @@ function New-ShutdownWhenDoneRule {
           message when the countdown starts. Windows refuses a normal shutdown then, so this
           one closes everything. That only happens to users who got the message: when it could
           not be shown, or someone signs in after it, Windows refuses the shutdown and the
-          countdown starts again with a new message.
+          countdown starts again with a new message. Windows never refuses to go to sleep, so
+          the rule itself checks that for Sleep, and the other PC once more (Invoke-ComputerAction).
+
+        On another PC it is not sent any more when the last read shows a new download.
 
         An attempt that fails is tried again after a minute, with a new countdown.
 
@@ -127,6 +130,11 @@ function New-ShutdownWhenDoneRule {
         # Not after Maybe: then nobody knows whether they saw it
         if ($Result -eq 'Done') { $memory.Warned = $memory.ToWarn }
     }.GetNewClosure()
+    $withButtons = $look.WithButtons
+    $blocker = {
+        $new = $Target.Items | Where-Object { $_.Status -in 'Downloading', 'Waiting' -or ($_.Status -eq 'Paused' -and $_.Source -in $withButtons) }
+        if ($new) { 'a new download started' }
+    }.GetNewClosure()
     $rule.CountdownStart = {
         param($State, $Seconds)
         $memory.Warned = @()
@@ -134,18 +142,19 @@ function New-ShutdownWhenDoneRule {
         if (-not $State.SignedIn.Users) { return }
         $text = if ($sleeps) { "The downloads of this PC are done. It goes to sleep in $Seconds seconds." }
         else { "The downloads of this PC are done. It shuts down in $Seconds seconds, and work that isn't saved will be lost. Save it now." }
-        $queue.Enqueue(@{ Action = 'Message'; Message = $text; Id = ''; Source = $source; Time = Get-Date; Started = $false; WaitSeconds = 10; Failed = $failed; OnEnd = $warn })
+        $queue.Enqueue(@{ Action = 'Message'; Message = $text; Seconds = $Seconds; Id = ''; Source = $source; Time = Get-Date; Started = $false; WaitSeconds = 10; Failed = $failed; OnEnd = $warn })
     }.GetNewClosure()
     $rule.Action = {
         param($State)
         $users = $State.SignedIn.Users
         $allWarned = $users -and @($users | Where-Object { $_ -notin $memory.Warned }).Count -eq 0
         $action = if ($sleeps) { 'Sleep' } elseif ($allWarned) { 'ForceShutdown' } else { 'Shutdown' }
+        if ($sleeps -and $users -and -not $allWarned) { throw 'Not everyone who is signed in got the message' }
         # Until the answer is there, it is not asked again
         $memory.TryAt = [datetime]::MaxValue
         $queue.Enqueue(@{
                 Action = $action; Users = $users; Id = ''; Source = $source; Time = Get-Date; Started = $false; WaitSeconds = 10; Failed = $failed
-                OnEnd  = $onEnd
+                OnEnd  = $onEnd; Blocker = $blocker
             })
     }.GetNewClosure()
     $rule

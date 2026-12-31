@@ -116,7 +116,7 @@ function Test-LowDiskSpace {
     $hold = [System.Collections.Generic.List[object]]::new()
     $stillLeft = @{}
     foreach ($item in $busy) {
-        if (-not $Memory.Low.Contains($item.Drive)) { continue }
+        if (-not ($item.Drive | Where-Object { $Memory.Low.Contains($_) })) { continue }
         $key = "$($item.Source)|$($item.Id)"
         if ($Pauses.LeftAlone[$rule] -and $Pauses.LeftAlone[$rule][$key]) { $stillLeft[$key] = $true }
         elseif ($item.Source -in $Sources -and (-not $Owner -or $item.Owner -eq $Owner)) { $hold.Add($item) }

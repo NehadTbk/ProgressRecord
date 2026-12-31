@@ -130,7 +130,7 @@ Describe 'Test-PcQuiet' {
     BeforeEach {
         $memory = @{}
         $start = [datetime]::new(2026, 12, 29, 12, 0, 0, [DateTimeKind]::Utc)
-        # The first second at which it is quiet, 0 when that never happens
+        # The first second at which it is quiet, -1 when that never happens
         function Get-QuietSecond {
             param([scriptblock]$Speeds, [int]$Until = 400, [int]$Minutes = 3)
             foreach ($second in 0..$Until) {
@@ -140,7 +140,7 @@ Describe 'Test-PcQuiet' {
                 if ($change.Skip) { continue }
                 if (Test-PcQuiet -State $state -Memory $memory -Now $start.AddSeconds($second) -Minutes $Minutes) { return $second }
             }
-            0
+            -1
         }
     }
 
@@ -165,7 +165,7 @@ Describe 'Test-PcQuiet' {
     }
 
     It 'is never quiet when the speeds can not be read' {
-        Get-QuietSecond { @{ SpeedsRead = $false; DiskMBps = 0; NetMbps = 0 } } | Should -Be 0
+        Get-QuietSecond { @{ SpeedsRead = $false; DiskMBps = 0; NetMbps = 0 } } | Should -Be -1
     }
 
     It 'skips one failed read, and starts again after a gap' {
@@ -216,7 +216,7 @@ Describe 'Get-ShutdownBlocker' {
 
     It 'gives <Expected> for another PC with <What> and <When>' -ForEach @(
         @{ What = 'nobody'; Users = @(); When = 'Skip'; Age = 1; Expected = $null }
-        @{ What = 'someone'; Users = @('tom'); When = 'Skip'; Age = 1; Expected = 'tom signs out' }
+        @{ What = 'someone'; Users = @('PC-A\tom'); When = 'Skip'; Age = 1; Expected = 'tom signs out' }
         @{ What = 'someone'; Users = @('tom'); When = 'Warn'; Age = 1; Expected = $null }
         @{ What = 'an old answer'; Users = @(); When = 'Warn'; Age = 31; Expected = 'it is known who is signed in' }
     ) {
@@ -320,6 +320,17 @@ Describe 'New-ShutdownWhenDoneRule' {
         $script:calls | Should -HaveCount 0
     }
 
+    It 'still turns it off when the cancel failed and the download finished' {
+        $engine = New-TestEngine @{ DiskQuietMinutes = 0 }
+        $item = Get-TestItem -Done 1020MB
+        Step-Second 0 $item
+        $adapter = @{ Name = 'Bits'; Supports = @('Cancel'); Cancel = { throw 'Access is denied' } }
+        $computer = @{ Name = 'PC'; Adapters = @($adapter); State = @{ Status = 'downloading'; Focus = $item; Actions = @('Cancel') } }
+        Invoke-DisplayCommand -Command 'CANCEL a' -Computers @($computer) -Selection @{ Name = 'PC' } -Source 'Display Test' -RuleEngine $engine
+        Step-Second (1..61) @()
+        $script:calls | Should -Be @('Shutdown')
+    }
+
     It 'with OnFailure <OnFailure> turns it off <Times> times after a failed download' -ForEach @(
         @{ OnFailure = 'StayOn'; Times = 0 }
         @{ OnFailure = 'Shutdown'; Times = 1 }
@@ -358,7 +369,54 @@ Describe 'New-ShutdownWhenDoneRule' {
         [regex]::Matches((Get-TestLog), 'Dry run, would run Action') | Should -HaveCount 1
     }
 
+    It 'lets this PC wait from the first second that another one is done, without a countdown before that' {
+        $steam = @{ Name = 'Steam'; Supports = @() }
+        $rules = @{ ShutdownWhenDone = Get-TestSetting @{ DiskQuietMinutes = 0 } }
+        $queue = [System.Collections.Generic.Queue[object]]::new()
+        $engine = New-RuleEngine -Computers @(
+            @{ Name = 'Central-PC'; IsCentral = $true; Rules = $rules }
+            @{ Name = 'PC-A'; IsCentral = $false; Rules = $rules }
+        ) -Targets @(@{ Name = 'Central-PC'; Adapters = @($bits, $steam) }, @{ Name = 'PC-A'; Adapters = @($bits); ActionQueue = $queue })
+        $finished = Get-TestItem -Status 'Done' -Done 1GB
+        foreach ($second in 0..20) {
+            $now = $start.AddSeconds($second)
+            $items = @{ 'Central-PC' = if ($second -eq 0) { Get-TestItem } else { $finished }; 'PC-A' = if ($second -lt 10) { Get-TestItem } else { $finished } }
+            $computers = foreach ($name in 'Central-PC', 'PC-A') {
+                @{ Name = $name; State = @{ Status = 'done'; Items = @($items[$name]); Unread = @(); DiskMBps = 0.1; NetMbps = 0.1; SpeedsRead = $true; Activity = @{}; SignedIn = @{ Users = @(); Time = $now } } }
+            }
+            Invoke-RuleRound -Engine $engine -Computers $computers -Now $now -WarningAction SilentlyContinue
+        }
+        $computers[0].State.Notices | Should -Be 'Shuts down when PC-A is done'
+        Get-TestLog | Should -Match '\[Rule ShutdownWhenDone on PC-A\] Countdown of 60 seconds started'
+        Get-TestLog | Should -Not -Match '\[Rule ShutdownWhenDone\] Countdown'
+    }
+
     Context 'another PC' {
+        It 'does not send it when a new download starts at the last moment' {
+            $engine = New-TestEngine @{ DiskQuietMinutes = 0 } -Remote
+            Step-Second 0 (Get-TestItem)
+            Step-Second (1..61)
+            $script:target.Items = @(Get-TestItem -Status 'Done')
+            & $script:queue.Peek().Blocker | Should -BeNullOrEmpty
+            $script:target.Items = @((Get-TestItem -Status 'Done'), (Get-TestItem -Id 'b'))
+            & $script:queue.Peek().Blocker | Should -Be 'a new download started'
+        }
+
+        It 'goes to sleep with Warn only after everyone got the message (<Shown>)' -ForEach @(
+            @{ Shown = 'Done'; After = 'Sleep' }
+            @{ Shown = 'Failed'; After = 'Message' }
+            @{ Shown = 'Maybe'; After = 'Message' }
+        ) {
+            $script:users = @('tom')
+            $engine = New-TestEngine @{ Action = 'Sleep'; DiskQuietMinutes = 0; WhenSignedIn = 'Warn' } -Remote
+            Step-Second 0 (Get-TestItem)
+            Step-Second 1
+            & $script:queue.Dequeue().OnEnd $Shown
+            # Without the message a new countdown starts a minute later
+            Step-Second (2..125)
+            $script:queue.Action | Should -Be $After
+        }
+
         It 'sends one shutdown when nobody is signed in' {
             $engine = New-TestEngine @{ DiskQuietMinutes = 0 } -Remote
             Step-Second 0 (Get-TestItem)
@@ -401,6 +459,7 @@ Describe 'New-ShutdownWhenDoneRule' {
             Step-Second 1
             $message = $script:queue.Dequeue()
             $message.Action | Should -Be 'Message'
+            $message.Seconds | Should -Be 60
             $message.Message | Should -Match 'shuts down in 60 seconds, and work that isn''t saved will be lost'
             & $message.OnEnd 'Done'
             Step-Second (2..61)

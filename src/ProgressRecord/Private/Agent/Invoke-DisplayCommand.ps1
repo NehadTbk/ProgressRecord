@@ -18,6 +18,9 @@ function Invoke-DisplayCommand {
 
         Otherwise it is ignored, and the log says why. In a dry run it is only logged.
 
+        The rules only hear a cancel that worked. On another PC that is known later, when its
+        answer is there.
+
     .PARAMETER Command
         The text from the display, for example 'PAUSE <id>'.
 
@@ -105,8 +108,19 @@ function Invoke-DisplayCommand {
         return
     }
     # In a dry run the action is only logged. -Confirm:$false: never ask in the console while the window runs
-    $null = Invoke-AdapterAction -Adapter $adapter -Action $action -Id $focus.Id -Name $focus.Name -WhatIf:$DryRun -Confirm:$false
-    if ($action -eq 'Cancel' -and $RuleEngine -and -not $DryRun) {
-        Send-RuleCommand -Engine $RuleEngine -ComputerName $computer.Name -Action Cancel -Key "$($focus.Source)|$($focus.Id)"
+    $worked = Invoke-AdapterAction -Adapter $adapter -Action $action -Id $focus.Id -Name $focus.Name -WhatIf:$DryRun -Confirm:$false
+    if ($action -ne 'Cancel' -or -not $RuleEngine -or -not $worked) { return }
+
+    $tell = @{ Engine = $RuleEngine; ComputerName = $computer.Name; Action = 'Cancel'; Key = "$($focus.Source)|$($focus.Id)" }
+    $sent = $adapter.ActionQueue | Where-Object { $_.Action -eq 'Cancel' -and $_.Id -eq $focus.Id } | Select-Object -First 1
+    if (-not $sent) {
+        Send-RuleCommand @tell
+        return
     }
+    # A closure (GetNewClosure) cannot see the module's private functions by name
+    $send = ${function:Send-RuleCommand}
+    $sent.OnEnd = {
+        param($Result)
+        if ($Result -ne 'Failed') { & $send @tell }
+    }.GetNewClosure()
 }

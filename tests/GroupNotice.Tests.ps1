@@ -106,6 +106,14 @@ Describe 'Update-GroupNotice' {
         Step-Round | Should -BeExactly ''
     }
 
+    It 'is held back by a download that failed before the agent started' {
+        Set-TestState 'PC-B' -Status 'failed' -Items (Get-TestItem -Id 'old' -Status 'Failed')
+        Complete-TestDownload 'PC-A'
+        Step-Round | Should -BeExactly ''
+        Set-TestState 'PC-B' -Status 'idle' -Items @()
+        Step-Round | Should -BeExactly 'Office ready'
+    }
+
     It 'is held back by a PC that is lost' {
         Set-TestState 'PC-B'
         Complete-TestDownload 'PC-A'

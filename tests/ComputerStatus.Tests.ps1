@@ -58,6 +58,15 @@ Describe 'Update-ComputerStatus' {
         $target.TurnedOff | Should -BeNullOrEmpty
     }
 
+    It 'is off when the shutdown itself got no answer' {
+        $target = Get-TestTarget
+        $target.ActionQueue = [System.Collections.Generic.Queue[object]]::new()
+        $target.ActionQueue.Enqueue(@{ Action = 'Shutdown'; Source = 'Rule'; Started = $true; OnEnd = { param($Result) if ($Result -eq 'Maybe') { $target.TurnedOff = Get-Date } }.GetNewClosure() })
+        Update-ComputerStatus -Target $target -Answered $false -Reason 'x'
+        $target.Status | Should -Be 'off'
+        Get-TestLog | Should -Match 'Turned off'
+    }
+
     It 'does not count as turned off when it still answers after 90 seconds' {
         $target = Get-TestTarget
         $target.TurnedOff = (Get-Date).AddSeconds(-91)

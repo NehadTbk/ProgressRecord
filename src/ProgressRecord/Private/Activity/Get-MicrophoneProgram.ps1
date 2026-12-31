@@ -11,6 +11,9 @@ function Get-MicrophoneProgram {
         Windows itself doesn't count. With "Listen to this device" on, the Windows Audio service
         records all the time.
 
+        When a microphone can't be read and no program is found on the others, that is an error:
+        the call can be on that one.
+
         Only names are returned, no sound is read.
 
     .PARAMETER Processes
@@ -37,7 +40,9 @@ function Get-MicrophoneProgram {
     # svchost runs the services of Windows, also Windows Audio
     $ignore = @(@($IgnoreProcesses) -replace '\.exe$') + 'svchost'
     # 0 can mean that Windows can't name one program, and Get-Process calls id 0 'Idle'
-    $ids = @(Get-MicrophoneProcessId | Where-Object { $_ -ne 0 })
-    $Processes | Where-Object { $_.Id -in $ids -and $_.ProcessName -notin $ignore } |
-        ForEach-Object { $_.ProcessName } | Sort-Object -Unique
+    $ids = @(Get-MicrophoneProcessId -ErrorAction SilentlyContinue -ErrorVariable problems | Where-Object { $_ -ne 0 })
+    $names = @($Processes | Where-Object { $_.Id -in $ids -and $_.ProcessName -notin $ignore } |
+            ForEach-Object { $_.ProcessName } | Sort-Object -Unique)
+    if (-not $names -and $problems) { throw $problems[0] }
+    $names
 }

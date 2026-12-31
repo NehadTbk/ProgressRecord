@@ -738,9 +738,18 @@ Describe 'Read-ComputerSample' {
         $sample = Read-ComputerSample @connection -Drives 'C:', 'D:'
         $sample.FreeSpace.Keys | Sort-Object | Should -Be @('C:', 'D:')
         $sample.FreeSpace['C:'] | Should -Be $null
-        $sample.Errors | Should -Be 'free space: no disk'
+        $sample.Errors | Should -Be 'free space: C: no disk, D: no disk'
         $sample.Sources.Bits.Data | Should -HaveCount 1
         $sample.Broken | Should -BeFalse
+    }
+
+    It 'keeps the free space of the other drives when one can not be read' {
+        Mock Get-DriveFreeSpace { @{ 'C:' = 5GB } }
+        Mock Get-DriveFreeSpace { throw 'no disk' } -ParameterFilter { $Drives -contains 'D:' }
+        $sample = Read-ComputerSample @connection -Drives 'C:', 'D:'
+        $sample.FreeSpace['C:'] | Should -Be 5GB
+        $sample.FreeSpace['D:'] | Should -Be $null
+        $sample.Errors | Should -Be 'free space: D: no disk'
     }
 
     It 'passes on why the slow read failed, and still counts as answered' {

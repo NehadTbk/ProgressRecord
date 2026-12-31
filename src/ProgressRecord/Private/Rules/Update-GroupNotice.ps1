@@ -8,7 +8,8 @@ function Update-GroupNotice {
         and nothing holds it back:
 
         - a PC that still downloads
-        - a download that failed. It would look ready while something is missing
+        - a download that failed, also before the agent started. It would look ready while
+          something is missing
         - a PC that was lost during a download, nobody knows how that goes
 
         A PC that the rule ShutdownWhenDone turned off, or that was turned off after its last
@@ -61,7 +62,7 @@ function Update-GroupNotice {
             if ($computer.Ready) { Update-DoneMemory -State $computer.State -Memory $memory -WithButtons $computer.WithButtons }
             $status = if ($computer.State) { $computer.State.Status } else { 'offline' }
 
-            if ($status -eq 'lost' -or ($memory.Failed -and $memory.Failed.Count -gt 0)) { $hold = $true }
+            if ($status -eq 'lost' -or ($computer.State.Items | Where-Object { $_.Status -eq 'Failed' })) { $hold = $true }
             elseif ($computer.Ready) {
                 if ($memory.Busy) { $hold = $true } elseif ($memory.Finished) { $done++ }
             }

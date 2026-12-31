@@ -33,13 +33,12 @@ function Get-BitsJobInfo {
         }
 
         $fileName = $null
-        $drive = $null
         $firstFile = @($job.FileList) | Select-Object -First 1
         if ($firstFile -and $firstFile.LocalName) {
             $fileName = Split-Path -Path $firstFile.LocalName -Leaf
-            # A folder on the network has no drive
-            if ($firstFile.LocalName -match '^[A-Za-z]:') { $drive = $Matches[0].ToUpperInvariant() }
         }
+        # The files of one job can go to different drives. A folder on the network has no drive
+        $drives = @($job.FileList | ForEach-Object { if ($_.LocalName -match '^[A-Za-z]:') { $Matches[0].ToUpperInvariant() } } | Sort-Object -Unique)
 
         [pscustomobject]@{
             JobId            = [string]$job.JobId
@@ -49,7 +48,7 @@ function Get-BitsJobInfo {
             BytesTransferred = [long]$job.BytesTransferred
             BytesTotal       = $total
             Owner            = [string]$job.OwnerAccount
-            Drive            = $drive
+            Drive            = $drives
         }
     }
 }

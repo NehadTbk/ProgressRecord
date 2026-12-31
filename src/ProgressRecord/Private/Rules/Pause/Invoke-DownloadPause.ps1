@@ -75,11 +75,18 @@ function Invoke-DownloadPause {
 
     $retrySeconds = 60
 
+    # Whether it is too soon to try again. More than the whole time left means that the clock
+    # was set back
+    function Test-TooSoon([object]$Download) {
+        $left = ($Download.TryAt - $Now).TotalSeconds
+        $left -gt 0 -and $left -le $retrySeconds
+    }
+
     # Returns whether it worked, or for another PC whether it is in the queue. That PC writes
     # its errors in Failed later (Invoke-PollerRound)
     function Send-Action([string]$Action, [object]$Download, [string]$Why) {
         $adapter = $Adapters[$Download.Source]
-        $again = $Now -ge $Download.TryAt -and $Download.Sent -eq $Action
+        $again = $Download.Sent -eq $Action -and -not (Test-TooSoon $Download)
         $Download.TryAt = $Now.AddSeconds($retrySeconds)
         $Download.Sent = $Action
         # On another PC it still has to happen, Invoke-PollerRound logs when it is done
@@ -118,7 +125,7 @@ function Invoke-DownloadPause {
         if ($known.Resuming) { continue }
         if ($known) {
             if ($Rule -notin $known.Reasons) { $known.Reasons += $Rule }
-            if ($known.Seen -or $Now -lt $known.TryAt) { continue }
+            if ($known.Seen -or (Test-TooSoon $known)) { continue }
         }
         else {
             $known = @{ Id = $item.Id; Source = $item.Source; Name = $(if ($item.Name) { $item.Name } else { $item.Id }); Reasons = @($Rule); Seen = $false; Resuming = $null; TryAt = $Now; Sent = ''; Failed = @{} }
@@ -131,7 +138,7 @@ function Invoke-DownloadPause {
         $known = $Memory.Paused[$key]
         if ($wanted[$key] -or $known.Source -in $Unread -or -not (Test-PausedByRule -Memory $Memory -Rule $Rule -Key $key)) { continue }
         # Not every second. The first resume never waits, also not right after the pause
-        if ($known.Sent -eq 'Resume' -and $Now -lt $known.TryAt) { continue }
+        if ($known.Sent -eq 'Resume' -and (Test-TooSoon $known)) { continue }
         $others = @($known.Reasons | Where-Object { $_ -ne $Rule })
         if ($others) {
             $known.Reasons = $others

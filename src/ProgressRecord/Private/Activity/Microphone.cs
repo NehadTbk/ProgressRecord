@@ -68,9 +68,13 @@ namespace ProgressRecord
         private const int AllContexts = 23;
         private const int SessionActive = 1;
 
+        // Why a microphone could not be read the last time, or null
+        public static string Problem;
+
         // The process ids of the programs that use a microphone now
         public static uint[] GetActiveProcessIds()
         {
+            Problem = null;
             var ids = new List<uint>();
             object enumerator = null;
             IMMDeviceCollection devices = null;
@@ -85,7 +89,11 @@ namespace ProgressRecord
                 {
                     // A microphone can be unplugged just now, the others still count
                     try { AddActive(devices, i, ids); }
-                    catch (Exception) { if (++failed == count) throw; }
+                    catch (Exception e)
+                    {
+                        if (++failed == count) throw;
+                        Problem = e.Message;
+                    }
                 }
             }
             finally

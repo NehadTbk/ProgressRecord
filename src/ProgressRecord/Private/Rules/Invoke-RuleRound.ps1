@@ -73,6 +73,12 @@ function Invoke-RuleRound {
     $gap = $sinceLast -lt -$clockSeconds -or $sinceLast -gt $gapSeconds
     $Engine.LastRound = $Now
 
+    # In a dry run it never really happens, so nobody has to wait for it
+    $isPending = {
+        param($Entries)
+        [bool]($Entries | Where-Object { $_.Rule.Pending -and -not ($DryRun -and $_.Active) -and (& $_.Rule.Pending) })
+    }
+
     # All of them first, because a rule can look at the other PCs
     $online = @{}
     foreach ($computer in $Engine.Computers) {
@@ -82,12 +88,11 @@ function Invoke-RuleRound {
         if ($state) { $computer.State = $state }
     }
     $all = @(foreach ($computer in $Engine.Computers) {
-            # In a dry run it never really happens, so nobody has to wait for it
-            $pending = $computer.Rules | Where-Object { $_.Rule.Pending -and -not ($DryRun -and $_.Active) -and (& $_.Rule.Pending) }
-            @{ Name = $computer.Name; IsCentral = $computer.IsCentral; State = $computer.State; Ready = $computer.Ready; Pending = [bool]$pending }
+            @{ Name = $computer.Name; IsCentral = $computer.IsCentral; State = $computer.State; Ready = $computer.Ready; Pending = & $isPending $computer.Rules }
         })
 
-    foreach ($computer in $Engine.Computers) {
+    # The central PC last, because it waits for what the rules of the others find in this round
+    foreach ($computer in @($Engine.Computers | Where-Object { -not $_.IsCentral }) + @($Engine.Computers | Where-Object { $_.IsCentral })) {
         $state = $computer.State
         $notices = [System.Collections.Generic.List[string]]::new()
         $countdown = $null
@@ -201,5 +206,6 @@ function Invoke-RuleRound {
             $state.Notices = $notices.ToArray()
             $state.Countdown = $countdown
         }
+        ($all | Where-Object { $_.Name -eq $computer.Name }).Pending = & $isPending $computer.Rules
     }
 }

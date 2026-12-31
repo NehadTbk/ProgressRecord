@@ -49,7 +49,8 @@ function Get-ShutdownBlocker {
         $signedIn = $State.SignedIn
         # Read every few seconds. An old answer says nothing about now
         if (-not $signedIn -or ($Now - $signedIn.Time).TotalSeconds -gt 30) { return 'it is known who is signed in' }
-        if ($signedIn.Users -and $WhenSignedIn -eq 'Skip') { return "$($signedIn.Users -join ' and ') signs out" }
+        # Without the PC or domain before the name, the display is small
+        if ($signedIn.Users -and $WhenSignedIn -eq 'Skip') { return "$($signedIn.Users -replace '^.*\\' -join ' and ') signs out" }
         return
     }
 

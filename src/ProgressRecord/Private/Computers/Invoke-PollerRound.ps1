@@ -30,7 +30,9 @@ function Invoke-PollerRound {
         answer and is never tried again. When the PC goes offline or lost, the ones that
         still wait are dropped too (Update-ComputerStatus). The actions of the rules go
         through the same queue. They have no download, so no Id, and they can wait longer
-        (WaitSeconds), for example until the slow first read after connecting is done.
+        (WaitSeconds), for example until the slow first read after connecting is done. One with a
+        Blocker is asked right before it is sent whether it must still happen, because the last
+        read can show something new.
 
         After a refused login the next try is 15 minutes later, or as soon as the
         credential is saved again. Windows can lock an account after 10 wrong passwords in
@@ -201,12 +203,15 @@ function Invoke-PollerRound {
         for ($left = $target.ActionQueue.Count; $left -gt 0; $left--) {
             $action = $target.ActionQueue.Dequeue()
             $waitSeconds = if ($action.WaitSeconds) { $action.WaitSeconds } else { $offlineSeconds }
-            if ($action.Started -or ($now - $action.Time).TotalSeconds -le $waitSeconds) {
+            $why = if ($action.Started) { '' }
+            elseif (($now - $action.Time).TotalSeconds -gt $waitSeconds) { "it could not be sent within $waitSeconds seconds" }
+            elseif ($action.Blocker) { & $action.Blocker }
+            if (-not $why) {
                 $target.ActionQueue.Enqueue($action)
                 continue
             }
             if ($action.OnEnd) { & $action.OnEnd 'Failed' }
-            Write-ProgressRecordLog -Level Warning -Source $action.Source -Message "$($action.Action) dropped, it could not be sent within $waitSeconds seconds" -Data $(if ($action.Id) { [ordered]@{ Id = $action.Id } })
+            Write-ProgressRecordLog -Level Warning -Source $action.Source -Message "$($action.Action) dropped, $why" -Data $(if ($action.Id) { [ordered]@{ Id = $action.Id } })
         }
 
         if ($target.LoginRefused) {
@@ -239,6 +244,7 @@ function Invoke-PollerRound {
                 Id        = $action.Id
                 Action    = $action.Action
                 Message   = [string]$action.Message
+                Seconds   = $(if ($action.Seconds) { $action.Seconds } else { 60 })
                 Users     = [string[]]@($action.Users | Where-Object { $_ })
             }
             $target.Job.Action = $action
