@@ -4,7 +4,7 @@
 
 ProgressRecord is a PowerShell automation tool for Windows that tracks downloads and installs, runs automations like auto-shutdown, and shows live progress on a physical status touch display.
 
-> **Status:** in development. The project structure, tests and CI are set up. The module is being built step by step. The agent already follows BITS, Steam and Windows Update downloads and shows them on the virtual display, with pause, resume and cancel for BITS and a dry run mode. It also follows BITS and Windows Update on the other PCs from the config, and the display shows an overview of all PCs with the details of one PC after a click.
+> **Status:** in development. The project structure, tests and CI are set up. The module is being built step by step. The agent already follows BITS, Steam and Windows Update downloads and shows them on the virtual display, with pause, resume and cancel for BITS and a dry run mode. It also follows BITS and Windows Update on the other PCs from the config, and the display shows an overview of all PCs with the details of one PC after a click. The automations work too: keep awake, pause during a game or call, low disk space and shutdown when done.
 
 ## What it will do
 
@@ -43,7 +43,7 @@ Do these steps on the central PC, in PowerShell 7 (`pwsh`), from the repo folder
    Start-ProgressRecord -ConfigPath .\config\settings.json
    ```
 
-   The example config has `DryRun` on. Everything is shown, but the buttons only write to the log what they would do, and the window shows DRY RUN. To make the buttons work, set `DryRun` to `false` in the config, or add `-DryRun:$false` to the command.
+   The example config has `DryRun` on. Everything is shown, but the buttons and the automations only write to the log what they would do, and the window shows DRY RUN. To make them work, set `DryRun` to `false` in the config, or add `-DryRun:$false` to the command. From then on `ShutdownWhenDone` really turns PCs off.
 5. No download running? Start a test download of 1 GB in a second PowerShell window, and remove it again when you are done:
 
    ```powershell
