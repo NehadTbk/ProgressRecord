@@ -21,13 +21,16 @@ function Get-SignedInUser {
     [OutputType([string])]
     param()
 
-    Get-CimInstance -ClassName Win32_Process -Filter "Name='explorer.exe'" -ErrorAction Stop | ForEach-Object {
-        $id = $_.ProcessId
-        $owner = Invoke-CimMethod -InputObject $_ -MethodName GetOwner -ErrorAction SilentlyContinue
+    # The whole list first, so the owners are not read while Windows still sends the list
+    $desktops = @(Get-CimInstance -ClassName Win32_Process -Filter "Name='explorer.exe'" -ErrorAction Stop)
+    $names = foreach ($desktop in $desktops) {
+        $id = $desktop.ProcessId
+        $owner = Invoke-CimMethod -InputObject $desktop -MethodName GetOwner -ErrorAction SilentlyContinue
         if ($owner.User) { "$($owner.Domain)\$($owner.User)" }
         # It can have ended in the meantime, and then it has no owner
         elseif (Get-CimInstance -ClassName Win32_Process -Filter "Name='explorer.exe' AND ProcessId=$id" -ErrorAction Stop) {
             throw "Windows doesn't say whose desktop process $id is"
         }
-    } | Sort-Object -Unique
+    }
+    $names | Sort-Object -Unique
 }
