@@ -28,7 +28,11 @@ function Invoke-PollerRound {
         A button press must be sent within 10 seconds, otherwise it is dropped: a cancel
         that comes much later is not what the user expects. It then gets 10 seconds to
         answer and is never tried again. When the PC goes offline or lost, the ones that
-        still wait are dropped too (Update-ComputerStatus).
+        still wait are dropped too (Update-ComputerStatus). The actions of the rules go
+        through the same queue. They have no download, so no Id, and they can wait longer
+        (WaitSeconds), for example until the slow first read after connecting is done. One with a
+        Blocker is asked right before it is sent whether it must still happen, because the last
+        read can show something new.
 
         After a refused login the next try is 15 minutes later, or as soon as the
         credential is saved again. Windows can lock an account after 10 wrong passwords in
@@ -94,17 +98,21 @@ function Invoke-PollerRound {
             # Not in the queue any more? Then it was too late, and that was logged already
             if ($target.ActionQueue.Count -gt 0 -and $target.ActionQueue.Peek() -eq $job.Action) {
                 $action = $target.ActionQueue.Dequeue()
-                $data = [ordered]@{ Id = $action.Id }
+                $data = if ($action.Id) { [ordered]@{ Id = $action.Id } }
+                if ($action.OnEnd) { & $action.OnEnd $(if ($answer.Done) { 'Done' } elseif ($answer.Broken) { 'Maybe' } else { 'Failed' }) }
                 if ($answer.Done) {
                     # The old state still offers the same button until the next read
-                    if ($target.State) { $target.State.Actions = @() }
-                    Write-ProgressRecordLog -Source $action.Source -Message "$($action.Action) done" -Data $data
+                    if ($action.Id -and $target.State) { $target.State.Actions = @() }
+                    $failedBefore = $null -ne $action.Failed -and $action.Failed.Contains($action.Action)
+                    if ($failedBefore) { $action.Failed.Remove($action.Action) }
+                    if ($failedBefore -or -not $action.Quiet) { Write-ProgressRecordLog -Source $action.Source -Message "$($action.Action) done" -Data $data }
                 }
                 elseif ($answer.Broken) {
                     # It can have worked just before the connection broke
-                    Write-ProgressRecordLog -Level Warning -Source $action.Source -Message "$($action.Action) got no answer, the next read shows whether it worked" -Data $data
+                    Write-ProgressRecordLog -Level Warning -Source $action.Source -Message "$($action.Action) got no answer, it may have worked" -Data $data
                 }
-                else {
+                elseif ($null -eq $action.Failed -or $action.Failed[$action.Action] -ne $answer.Error) {
+                    if ($null -ne $action.Failed) { $action.Failed[$action.Action] = $answer.Error }
                     Write-ProgressRecordLog -Level Error -Source $action.Source -Message "$($action.Action) failed: $($answer.Error)" -Data $data
                 }
             }
@@ -119,7 +127,8 @@ function Invoke-PollerRound {
                     Update-PollerTarget -Target $target -Sample $answer
                 }
                 elseif ($answer.Problem) {
-                    if ($target.Logged.Add($answer.Problem)) {
+                    # No error for a PC that the rule turned off
+                    if ($target.Status -ne 'off' -and $target.Logged.Add($answer.Problem)) {
                         Write-ProgressRecordLog -Level Error -Source $computerSource -Message "Could not connect: $($answer.Message)"
                     }
                     if ($answer.Problem -eq 'LoginRefused') {
@@ -188,10 +197,21 @@ function Invoke-PollerRound {
             $target.Job = $null
         }
 
-        while ($target.ActionQueue.Count -gt 0 -and -not $target.ActionQueue.Peek().Started -and
-            ($now - $target.ActionQueue.Peek().Time).TotalSeconds -gt $offlineSeconds) {
+        # All of them, because a button press can wait behind the action of a rule that has more
+        # time. Every action goes round once, so the order stays the same. The rules also hold
+        # this queue, so it can't be replaced by a new one
+        for ($left = $target.ActionQueue.Count; $left -gt 0; $left--) {
             $action = $target.ActionQueue.Dequeue()
-            Write-ProgressRecordLog -Level Warning -Source $action.Source -Message "$($action.Action) dropped, it could not be sent within $offlineSeconds seconds" -Data ([ordered]@{ Id = $action.Id })
+            $waitSeconds = if ($action.WaitSeconds) { $action.WaitSeconds } else { $offlineSeconds }
+            $why = if ($action.Started) { '' }
+            elseif (($now - $action.Time).TotalSeconds -gt $waitSeconds) { "it could not be sent within $waitSeconds seconds" }
+            elseif ($action.Blocker) { & $action.Blocker }
+            if (-not $why) {
+                $target.ActionQueue.Enqueue($action)
+                continue
+            }
+            if ($action.OnEnd) { & $action.OnEnd 'Failed' }
+            Write-ProgressRecordLog -Level Warning -Source $action.Source -Message "$($action.Action) dropped, $why" -Data $(if ($action.Id) { [ordered]@{ Id = $action.Id } })
         }
 
         if ($target.LoginRefused) {
@@ -223,6 +243,9 @@ function Invoke-PollerRound {
                 PSSession = $target.PSSession
                 Id        = $action.Id
                 Action    = $action.Action
+                Message   = [string]$action.Message
+                Seconds   = $(if ($action.Seconds) { $action.Seconds } else { 60 })
+                Users     = [string[]]@($action.Users | Where-Object { $_ })
             }
             $target.Job.Action = $action
             $target.JobStarted = $now
@@ -234,6 +257,8 @@ function Invoke-PollerRound {
                 PSSession      = $target.PSSession
                 Sources        = $Poller.Sources
                 ExcludeAdapter = $target.Collector.ExcludeAdapter
+                Drives         = @(if ($target.WatchSpace) { Get-DriveToCheck -Collector $target.Collector -Items $target.Items })
+                AskSignedIn    = $target.WatchUsers -and @($target.Items | Where-Object { $_.Status -eq 'Downloading' }).Count -eq 0
             }
             $target.JobStarted = $now
             $target.LateLogged = $false

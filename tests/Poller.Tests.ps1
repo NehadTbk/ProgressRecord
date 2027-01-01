@@ -547,6 +547,23 @@ Describe 'Poller' {
             [regex]::Matches((Get-TestLog), 'network speed: x') | Should -HaveCount 1
         }
 
+        It 'tells the rules which sources could not be read (<Name>)' -ForEach @(
+            @{ Name = 'all read'; Errors = @(); Expected = @() }
+            @{ Name = 'BITS failed'; Errors = @('BITS: no answer'); Expected = @('Bits') }
+            @{ Name = 'Windows Update failed'; Errors = @('Windows Update: service is off'); Expected = @('WindowsUpdate') }
+            @{ Name = 'a speed failed'; Errors = @('disk speed: x'); Expected = @() }
+        ) {
+            $sample = Get-TestSample
+            $sample.Sources.WindowsUpdate = @{ Data = Get-TestUpdateInfo; Time = Get-Date }
+            Update-PollerTarget -Target $target -Sample $sample
+            Update-PollerTarget -Target $target -Sample (Get-TestSample -Errors $Errors)
+            @($target.State.Unread) | Should -Be $Expected
+        }
+
+        It 'counts a source without a first answer as not read' {
+            $target.State.Unread | Should -Be @('WindowsUpdate')
+        }
+
         It 'drops the downloads when the PC has none any more' {
             Update-PollerTarget -Target $target -Sample (Get-TestSample)
             $target.State.Items | Should -HaveCount 0
@@ -662,14 +679,29 @@ Describe 'Read-ComputerSample' {
         $sample.Sources.Bits.Slow | Should -BeFalse
         $sample.Sources.WindowsUpdate.Slow | Should -BeTrue
         $sample.Errors | Should -HaveCount 0
-        $sample.Pending | Should -HaveCount 0
+        $sample.FreeSpace.Count | Should -Be 0
+        $sample.SpeedsRead | Should -BeTrue
+        $sample.Pending | Should -Be @('free space', 'signed in')
         Should -Invoke Invoke-Command -Times 1 -Exactly -ParameterFilter { $ArgumentList -and $ArgumentList[0] -eq 'WindowsUpdate' -and $ArgumentList[1] -eq 'read updates' }
+    }
+
+    It 'reads who is signed in when that is asked, also when that is nobody' {
+        $sample = Read-ComputerSample @connection -AskSignedIn
+        # The fake answer of every command
+        $sample.SignedIn | Should -HaveCount 1
+        Mock Invoke-Command { } -RemoveParameterType Session
+        $sample = Read-ComputerSample @connection -AskSignedIn
+        $null -eq $sample.SignedIn | Should -BeFalse
+        $sample.SignedIn | Should -HaveCount 0
+        Mock Invoke-Command { throw 'no answer' } -RemoveParameterType Session
+        $null -eq (Read-ComputerSample @connection -AskSignedIn).SignedIn | Should -BeTrue
     }
 
     It 'still returns the downloads when a speed fails' {
         Mock Get-NetworkBytesPerSecond { throw 'no counter' }
         $sample = Read-ComputerSample @connection
         $sample.NetBytes | Should -Be 0
+        $sample.SpeedsRead | Should -BeFalse
         $sample.Sources.Bits.Data | Should -HaveCount 1
         $sample.Errors | Should -Be 'network speed: no counter'
     }
@@ -690,7 +722,34 @@ Describe 'Read-ComputerSample' {
         $sample = Read-ComputerSample @connection
         $sample.Sources.Keys | Should -Be 'Bits'
         $sample.Errors | Should -HaveCount 0
-        $sample.Pending | Should -Be 'Windows Update'
+        $sample.Pending | Should -Be @('free space', 'signed in', 'Windows Update')
+    }
+
+    It 'reads the free space of the asked drives only' {
+        Mock Get-DriveFreeSpace { @{ 'C:' = 5GB } }
+        $sample = Read-ComputerSample @connection -Drives 'C:'
+        $sample.FreeSpace['C:'] | Should -Be 5GB
+        $sample.Pending | Should -Be 'signed in'
+        Should -Invoke Get-DriveFreeSpace -Times 1 -Exactly -ParameterFilter { $Drives -eq 'C:' -and $CimSession -eq 'cim' }
+    }
+
+    It 'still returns the rest when the free space can not be read' {
+        Mock Get-DriveFreeSpace { throw 'no disk' }
+        $sample = Read-ComputerSample @connection -Drives 'C:', 'D:'
+        $sample.FreeSpace.Keys | Sort-Object | Should -Be @('C:', 'D:')
+        $sample.FreeSpace['C:'] | Should -Be $null
+        $sample.Errors | Should -Be 'free space: C: no disk, D: no disk'
+        $sample.Sources.Bits.Data | Should -HaveCount 1
+        $sample.Broken | Should -BeFalse
+    }
+
+    It 'keeps the free space of the other drives when one can not be read' {
+        Mock Get-DriveFreeSpace { @{ 'C:' = 5GB } }
+        Mock Get-DriveFreeSpace { throw 'no disk' } -ParameterFilter { $Drives -contains 'D:' }
+        $sample = Read-ComputerSample @connection -Drives 'C:', 'D:'
+        $sample.FreeSpace['C:'] | Should -Be 5GB
+        $sample.FreeSpace['D:'] | Should -Be $null
+        $sample.Errors | Should -Be 'free space: D: no disk'
     }
 
     It 'passes on why the slow read failed, and still counts as answered' {
@@ -802,7 +861,7 @@ Describe 'The real pool' {
     }
     AfterAll { $pool.Dispose() }
 
-    It 'knows <_>' -ForEach 'Open-ComputerSession', 'Close-ComputerSession', 'Read-ComputerSample', 'Get-NetworkBytesPerSecond', 'Get-DiskWriteBytesPerSecond', 'Get-BackgroundAnswer', 'Get-DeliveryOptimizationInfo', 'Invoke-ComputerAction', 'Invoke-BitsJobAction', 'Get-CimInstance' {
+    It 'knows <_>' -ForEach 'Open-ComputerSession', 'Close-ComputerSession', 'Read-ComputerSample', 'Get-NetworkBytesPerSecond', 'Get-DiskWriteBytesPerSecond', 'Get-BackgroundAnswer', 'Get-DeliveryOptimizationInfo', 'Invoke-ComputerAction', 'Invoke-BitsJobAction', 'Invoke-KeepAwakeTask', 'Get-CimInstance' {
         $job = Start-PollerJob -Pool $pool -Command 'Get-Command' -Parameters @{ Name = $_; ErrorAction = 'Stop' }
         Wait-TestJob -Job $job
         (Receive-PollerJob -Job $job).Name | Should -Be $_

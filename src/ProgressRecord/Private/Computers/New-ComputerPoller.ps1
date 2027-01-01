@@ -11,15 +11,27 @@ function New-ComputerPoller {
         - Sources  the download sources that are read on the other PCs (Get-DownloadSource)
         - Targets  one hashtable per other PC:
           - Name, Group, IntervalSeconds  from the config
+          - WatchSpace              true when the rule LowDiskSpace is on for this PC, then the
+                                    free space is read too
+          - WatchUsers              true when the rule ShutdownWhenDone is on for this PC, then
+                                    it is also read who is signed in
+          - TurnedOff               when the rule turned this PC off, or $null
           - CimSession, PSSession   the connections, $null until they are open
           - Job, JobStarted         the work that runs in the background now, one at most
           - LateLogged              true when that job was already logged as late
           - Abandoned               work that hung and was left behind, or old connections
                                     that are being closed, one at most
           - ToClose                 the old connections that still have to be closed
-          - ActionQueue             the button presses for this PC that are not finished, the
-                                    first one can be running
-          - Status                  online, offline or lost (Update-ComputerStatus)
+          - ActionQueue             the button presses and rule actions for this PC that are not
+                                    finished, the first one can be running. With OnStop it is
+                                    still sent when the agent stops, with Quiet it isn't
+                                    logged when it is done. WaitSeconds is how long it may
+                                    wait before it is dropped, 10 without it. Failed is a
+                                    hashtable that remembers the last error, so the same one
+                                    is logged once. OnEnd is a script block that hears
+                                    how it ended: Done, Failed, or Maybe when the
+                                    connection broke. Message and Users go along to the PC
+          - Status                  online, offline, lost or off (Update-ComputerStatus)
           - Broken                  true when the PC has to be connected again
           - FirstRead               true until the first answer after connecting
           - NoSpeeds                true when the speeds also fail on a new connection
@@ -77,6 +89,9 @@ function New-ComputerPoller {
                     Name            = $computer.Name
                     Group           = $computer.Group
                     IntervalSeconds = $computer.IntervalSeconds
+                    WatchSpace      = [bool]$computer.Rules.LowDiskSpace.Enabled
+                    WatchUsers      = [bool]$computer.Rules.ShutdownWhenDone.Enabled
+                    TurnedOff       = $null
                     CimSession      = $null
                     PSSession       = $null
                     Job             = $null

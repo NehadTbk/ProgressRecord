@@ -6,7 +6,7 @@ function Start-ProgressRecord {
     .DESCRIPTION
         Reads the config, opens the collector and the adapters, and then every
         Agent.LocalIntervalSeconds runs one round: measure the speeds, read the
-        downloads, send the JSON line to the display and handle its buttons.
+        downloads, look at the rules, send the JSON line to the display and handle its buttons.
 
         The other PCs in the config are read in the background, every
         Agent.RemoteIntervalSeconds. The agent never waits for them, so a PC that is slow
@@ -17,7 +17,8 @@ function Start-ProgressRecord {
         left of the interval.
 
         Stop it with Ctrl+C or by closing the virtual display. The window and the CIM
-        session are closed and "Agent stopped" is logged.
+        session are closed, what the rules still have active is undone and "Agent stopped" is
+        logged.
 
     .PARAMETER ConfigPath
         Path to the config file, for example .\config\settings.json. See
@@ -28,8 +29,8 @@ function Start-ProgressRecord {
         JSON line, useful to check the lines.
 
     .PARAMETER DryRun
-        Dry run: everything is shown and logged, but Pause, Resume and Cancel only log
-        what they would do. Overrides Agent.DryRun in the config, so -DryRun:$false
+        Dry run: everything is shown and logged, but the rules and Pause, Resume and Cancel
+        only log what they would do. Overrides Agent.DryRun in the config, so -DryRun:$false
         turns it off. -WhatIf also turns dry run on.
 
     .PARAMETER MaxRounds
@@ -72,16 +73,18 @@ function Start-ProgressRecord {
     $central = $computers[0]
     # The PC on the detail screen, the display can choose another one
     $selection = @{ Name = $central.Name }
+    $activityMemory = @{}
     $interval = [timespan]::FromSeconds($config.Agent.LocalIntervalSeconds)
     $dryRun = if ($PSBoundParameters.ContainsKey('DryRun')) { [bool]$DryRun } else { [bool]$config.Agent.DryRun }
     # -WhatIf (or No at -Confirm) also means dry run: then actions on downloads are only logged
-    if (-not $dryRun -and -not $PSCmdlet.ShouldProcess('downloads', 'Pause, resume and cancel from the display')) {
+    if (-not $dryRun -and -not $PSCmdlet.ShouldProcess('downloads', 'Pause, resume and cancel from the display, and the rules')) {
         $dryRun = $true
     }
 
     $collector = $null
     $adapters = @()
     $poller = $null
+    $ruleEngine = $null
     $screen = $null
     $stopwatch = [System.Diagnostics.Stopwatch]::new()
     $round = 0
@@ -100,6 +103,9 @@ function Start-ProgressRecord {
 
         # The other PCs: connects in the background, so the display never waits for them
         $poller = Invoke-Safely -Source 'Poller' -ScriptBlock { New-ComputerPoller -Computers $computers }
+        $ruleEngine = Invoke-Safely -Source 'Rules' -ScriptBlock {
+            New-RuleEngine -Computers $computers -Targets @(@{ Name = $central.Name; Adapters = $adapters; Collector = $collector }; $poller.Targets)
+        }
 
         while ($MaxRounds -eq 0 -or $round -lt $MaxRounds) {
             if ($screen.IsClosed -and (& $screen.IsClosed)) {
@@ -113,7 +119,7 @@ function Start-ProgressRecord {
             }
             # A failed round is logged and skipped, it never stops the agent
             $null = Invoke-Safely -Source 'Agent' -ScriptBlock {
-                Invoke-AgentRound -Collector $collector -Adapters $adapters -Display $screen -Computer $central -Targets $poller.Targets -Selection $selection -DryRun:$dryRun
+                Invoke-AgentRound -Collector $collector -Adapters $adapters -Display $screen -Computer $central -Targets $poller.Targets -Selection $selection -RuleEngine $ruleEngine -ActivityMemory $activityMemory -DryRun:$dryRun
             }
 
             $wait = $interval - $stopwatch.Elapsed
@@ -125,6 +131,10 @@ function Start-ProgressRecord {
     finally {
         if ($screen -and $screen.Close) {
             Invoke-Safely -Source "Display $($screen.Name)" -ScriptBlock { & $screen.Close }
+        }
+        if ($ruleEngine) {
+            # Before the connections to the other PCs are closed
+            $null = Invoke-Safely -Source 'Rules' -ScriptBlock { Stop-RuleEngine -Engine $ruleEngine -DryRun:$dryRun }
         }
         if ($poller) {
             $null = Invoke-Safely -Source 'Poller' -ScriptBlock { Stop-ComputerPoller -Poller $poller }

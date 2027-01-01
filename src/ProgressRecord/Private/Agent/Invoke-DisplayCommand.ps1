@@ -5,6 +5,8 @@ function Invoke-DisplayCommand {
 
     .DESCRIPTION
         SHOW changes the PC on the detail screen, a name that isn't in the list is ignored.
+        KEEP goes to the rules of that PC, so a countdown stops and it stays on. That also works
+        in a dry run.
 
         PAUSE, RESUME and CANCEL are for the PC on the detail screen, with the same checks
         for the central PC and the others. They only go to the adapter
@@ -16,6 +18,9 @@ function Invoke-DisplayCommand {
 
         Otherwise it is ignored, and the log says why. In a dry run it is only logged.
 
+        The rules only hear a cancel that worked. On another PC that is known later, when its
+        answer is there.
+
     .PARAMETER Command
         The text from the display, for example 'PAUSE <id>'.
 
@@ -25,6 +30,9 @@ function Invoke-DisplayCommand {
 
     .PARAMETER Selection
         A hashtable with the Name of the PC on the detail screen. SHOW changes it.
+
+    .PARAMETER RuleEngine
+        The rules of every PC, from New-RuleEngine. They hear KEEP and CANCEL.
 
     .PARAMETER Source
         The name of the display in the log.
@@ -53,6 +61,9 @@ function Invoke-DisplayCommand {
         [Parameter(Mandatory)]
         [string]$Source,
 
+        [AllowNull()]
+        [System.Collections.IDictionary]$RuleEngine,
+
         [switch]$DryRun
     )
 
@@ -60,10 +71,16 @@ function Invoke-DisplayCommand {
     if (-not $parsed) { return }
     $action = $parsed.Action
 
-    if ($action -eq 'Show') {
+    if ($action -in 'Show', 'KeepOn') {
         $computer = $Computers | Where-Object { $_.Name -eq $parsed.Id } | Select-Object -First 1
-        if ($computer) { $Selection.Name = $computer.Name }
-        else { Write-ProgressRecordLog -Level Warning -Source $Source -Message "Show ignored, there is no PC named '$($parsed.Id)'" }
+        if (-not $computer) {
+            Write-ProgressRecordLog -Level Warning -Source $Source -Message "$action ignored, there is no PC named '$($parsed.Id)'"
+        }
+        elseif ($action -eq 'Show') { $Selection.Name = $computer.Name }
+        elseif ($RuleEngine) {
+            Write-ProgressRecordLog -Source $Source -Message "Keep $($computer.Name) on"
+            Send-RuleCommand -Engine $RuleEngine -ComputerName $computer.Name -Action KeepOn
+        }
         return
     }
 
@@ -91,5 +108,19 @@ function Invoke-DisplayCommand {
         return
     }
     # In a dry run the action is only logged. -Confirm:$false: never ask in the console while the window runs
-    $null = Invoke-AdapterAction -Adapter $adapter -Action $action -Id $focus.Id -Name $focus.Name -WhatIf:$DryRun -Confirm:$false
+    $worked = Invoke-AdapterAction -Adapter $adapter -Action $action -Id $focus.Id -Name $focus.Name -WhatIf:$DryRun -Confirm:$false
+    if ($action -ne 'Cancel' -or -not $RuleEngine -or -not $worked) { return }
+
+    $tell = @{ Engine = $RuleEngine; ComputerName = $computer.Name; Action = 'Cancel'; Key = "$($focus.Source)|$($focus.Id)" }
+    $sent = $adapter.ActionQueue | Where-Object { $_.Action -eq 'Cancel' -and $_.Id -eq $focus.Id } | Select-Object -First 1
+    if (-not $sent) {
+        Send-RuleCommand @tell
+        return
+    }
+    # A closure (GetNewClosure) cannot see the module's private functions by name
+    $send = ${function:Send-RuleCommand}
+    $sent.OnEnd = {
+        param($Result)
+        if ($Result -ne 'Failed') { & $send @tell }
+    }.GetNewClosure()
 }

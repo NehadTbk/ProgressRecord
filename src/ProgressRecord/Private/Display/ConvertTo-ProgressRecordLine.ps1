@@ -19,11 +19,17 @@ function ConvertTo-ProgressRecordLine {
             id       id of the focus download
             actions  the buttons to show: Pause, Resume and/or Cancel
             dryRun   true when actions are only logged
-            pc       name of the PC all the keys above are about
-            pcs      every PC, for the overview: name, group, status, net, dlDone, dlTotal
-                     and eta, always in the order of the config
+            notice   a text of the rules, like 'Low disk space on C: 4.2 GB free'. Empty when
+                     there is none
+            countdown  seconds left before a rule turns this PC off. The display then shows a
+                     button to keep it on, which sends KEEP with the name of the PC
+            ready    the groups that are done, like 'Office ready, 1 PC offline'. With more
+                     than one group there is '; ' between them. Empty when there is none
+            pc       name of the PC the keys above are about, except dryRun and ready
+            pcs      every PC, for the overview: name, group, status, net, dlDone, dlTotal,
+                     eta, notice and countdown, always in the order of the config
 
-        The status of another PC can also be offline or lost. Numbers have one decimal and
+        The status of another PC can also be offline, lost or off. Numbers have one decimal and
         always a decimal point, also on a Dutch Windows. An unknown number is -1, like
         PercentComplete of the PowerShell ProgressRecord.
 
@@ -35,6 +41,9 @@ function ConvertTo-ProgressRecordLine {
     .PARAMETER Selected
         The name of the PC to show the details of. Without it, or with an unknown name,
         that is the first PC.
+
+    .PARAMETER Ready
+        The text of the groups that are done (Update-GroupNotice).
 
     .PARAMETER DryRun
         Dry run: the display shows that actions are only logged.
@@ -51,6 +60,8 @@ function ConvertTo-ProgressRecordLine {
 
         [string]$Selected,
 
+        [string]$Ready,
+
         [switch]$DryRun
     )
 
@@ -65,6 +76,8 @@ function ConvertTo-ProgressRecordLine {
                 dlDone  = -1
                 dlTotal = -1
                 eta     = -1
+                notice  = @(if ($state) { $state.Notices }) -join ', '
+                countdown = if ($state -and $null -ne $state.Countdown) { [int]$state.Countdown } else { -1 }
             }
             if ($focus) {
                 $row.dlDone = [math]::Round($focus.BytesDone / 1MB, 1)
@@ -97,6 +110,9 @@ function ConvertTo-ProgressRecordLine {
         id      = if ($focus) { [string]$focus.Id } else { '' }
         actions = [string[]]@(if ($state) { $state.Actions })
         dryRun  = [bool]$DryRun
+        notice  = $shown.notice
+        countdown = $shown.countdown
+        ready   = $Ready
         pc      = $shown.name
         pcs     = $rows
     }

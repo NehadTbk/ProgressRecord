@@ -8,7 +8,8 @@ function Get-DeliveryOptimizationInfo {
         without the name of the update they belong to. The Store and Office use the same
         list, only the files of Windows Update are returned.
 
-        Returns one object with Files, one entry per file:
+        Returns one object with Drive, the drive of Windows where the files go, and Files, one
+        entry per file:
 
         - FileId      the id of the file. The same file can be downloaded more than once
         - Status      Downloading, Complete, Caching (finished and kept for other PCs) or Paused
@@ -59,5 +60,5 @@ function Get-DeliveryOptimizationInfo {
             }
         }
 
-    [pscustomobject]@{ Files = @($files) }
+    [pscustomobject]@{ Files = @($files); Drive = $env:SystemDrive }
 }

@@ -76,6 +76,14 @@ Describe 'Test-RuleContract' {
             $warnings -join "`n" | Should -Match 'Action must be a script block'
         }
 
+        It 'refuses a Notice that is not a script block' {
+            $rule = Get-ValidRule
+            $rule.Notice = 'text'
+            Test-RuleContract -Rule $rule -WarningAction SilentlyContinue | Should -BeFalse
+            $rule.Notice = { 'text' }
+            Test-RuleContract -Rule $rule | Should -BeTrue
+        }
+
         It 'refuses a Revert that is not a script block' {
             $rule = Get-ValidRule
             $rule.Revert = $null
@@ -89,6 +97,34 @@ Describe 'Test-RuleContract' {
                 Should -BeFalse
             $warnings.Count | Should -Be 3
         }
+    }
+}
+
+Describe 'Test-RuleContract with seconds' -ForEach 'Countdown', 'RepeatSeconds' {
+    BeforeAll { $part = $_ }
+
+    It '<Result> <Value>' -ForEach @(
+        @{ Result = 'accepts'; Value = 60; Valid = $true }
+        @{ Result = 'accepts'; Value = [long]0; Valid = $true }
+        @{ Result = 'refuses'; Value = -1; Valid = $false }
+        @{ Result = 'refuses'; Value = 1.5; Valid = $false }
+        @{ Result = 'refuses'; Value = 86401; Valid = $false }
+        @{ Result = 'refuses'; Value = '60'; Valid = $false }
+    ) {
+        $rule = Get-ValidRule
+        $rule[$part] = $Value
+        Test-RuleContract -Rule $rule -WarningAction SilentlyContinue | Should -Be $Valid
+    }
+}
+
+Describe 'Test-RuleContract with ActWhenUnread' {
+    It 'is <Valid> for <Value>' -ForEach @(
+        @{ Value = $true; Valid = $true }
+        @{ Value = 'yes'; Valid = $false }
+    ) {
+        $rule = Get-ValidRule
+        $rule.ActWhenUnread = $Value
+        Test-RuleContract -Rule $rule -WarningAction SilentlyContinue | Should -Be $Valid
     }
 }
 
@@ -113,6 +149,13 @@ Describe 'Invoke-RuleAction' {
         $rule = Get-ValidRule
         $rule.Remove('Revert')
         Invoke-RuleAction -Rule $rule -State $state -Revert | Should -BeFalse
+    }
+
+    It 'names the other PC in the log' {
+        $rule = Get-ValidRule
+        $rule.Computer = 'PC-A'
+        $null = Invoke-RuleAction -Rule $rule -State $state
+        Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw | Should -Match '\[Rule Example on PC-A\] Action done'
     }
 
     It 'changes nothing with -WhatIf' {
@@ -142,6 +185,22 @@ Describe 'Invoke-RuleAction' {
         $rule.Action = { Write-Error 'could not pause'; $State.ActionRan = $true }
         Invoke-RuleAction -Rule $rule -State $state -WarningAction SilentlyContinue | Should -BeFalse
         $state.ActionRan | Should -BeNullOrEmpty
+    }
+
+    It 'logs the same error once when it gets the memory of the last try' {
+        $rule = Get-ValidRule
+        $script:ProgressRecordLogFolder = Join-Path $TestDrive ([guid]::NewGuid())
+        $failed = @{}
+        foreach ($text in 'busy', 'busy', 'no access') {
+            $rule.Action = [scriptblock]::Create("throw '$text'")
+            Invoke-RuleAction -Rule $rule -State $state -Failed $failed -WarningAction SilentlyContinue | Should -BeFalse
+        }
+        $log = Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw
+        [regex]::Matches($log, 'Action failed: busy') | Should -HaveCount 1
+        [regex]::Matches($log, 'Action failed: no access') | Should -HaveCount 1
+        $rule.Action = { }
+        $null = Invoke-RuleAction -Rule $rule -State $state -Failed $failed
+        $failed.Count | Should -Be 0
     }
 
     It 'counts a program that ends with an error code as a failure' {

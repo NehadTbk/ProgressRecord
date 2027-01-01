@@ -16,7 +16,7 @@ function Get-SteamDownloadInfo {
         - Written         bytes steam.exe has written since it started
         - Apps            only the games with a download that was started, or that were
                           updated since Steam started or in the last day. AppId, Readable, Name,
-                          StateFlags, UpdateResult, BytesToStage, BytesStaged, and Updated and
+                          StateFlags, UpdateResult, BytesToStage, BytesStaged, Drive, and Updated and
                           Changed in Unix seconds. A file that can't be read right now has
                           Readable false
 
@@ -87,6 +87,7 @@ function Get-SteamDownloadInfo {
                     AppId = [IO.Path]::GetFileNameWithoutExtension($file) -replace '^appmanifest_'
                     Readable = $false; Name = ''; StateFlags = 0; UpdateResult = 0
                     BytesToStage = [long]0; BytesStaged = [long]0; Updated = [long]0; Changed = [long]0
+                    Drive = $(if ($library -match '^[A-Za-z]:') { $Matches[0].ToUpperInvariant() })
                 }
                 $text = ''
                 try { $text = Read-SteamFile -Path $file }

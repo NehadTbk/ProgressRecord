@@ -20,6 +20,9 @@ function Add-CollectorSample {
     .PARAMETER DiskBytes
         Written bytes per second.
 
+    .PARAMETER Failed
+        One of the speeds could not be read. A 0 then doesn't mean that the PC is quiet.
+
     .EXAMPLE
         Add-CollectorSample -Collector $collector -NetBytes 12500000 -DiskBytes 1048576
     #>
@@ -32,12 +35,15 @@ function Add-CollectorSample {
         [double]$NetBytes,
 
         [Parameter(Mandatory)]
-        [double]$DiskBytes
+        [double]$DiskBytes,
+
+        [switch]$Failed
     )
 
     $netMbps = [math]::Round($NetBytes * 8 / 1e6, 2)
 
     $Collector.NetMbps = $netMbps
+    $Collector.SpeedsRead = -not $Failed
     $Collector.DiskMBps = [math]::Round($DiskBytes / 1MB, 2)
 
     if ($netMbps -gt $Collector.Peak) {

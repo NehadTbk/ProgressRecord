@@ -9,6 +9,11 @@ function Stop-ComputerPoller {
         sessions stay open on the other PCs. Both steps get WaitMilliseconds, for all PCs
         together.
 
+        In between, the actions with OnStop are sent, so a rule can still undo what it did on
+        another PC. All PCs together get ActionMilliseconds for that. The other actions that
+        wait are dropped. When another action still runs on that PC, like the pause before a
+        resume, it gets at most half of that time to finish first.
+
         Doesn't wait longer for a PC that doesn't answer, because Windows can keep trying
         for 4 minutes. Its connections are left to close by themselves.
 
@@ -17,6 +22,9 @@ function Stop-ComputerPoller {
 
     .PARAMETER WaitMilliseconds
         How long running work gets to stop, and then how long closing may take.
+
+    .PARAMETER ActionMilliseconds
+        How long the actions with OnStop may take.
 
     .EXAMPLE
         Stop-ComputerPoller -Poller $poller
@@ -29,7 +37,10 @@ function Stop-ComputerPoller {
         [System.Collections.IDictionary]$Poller,
 
         [ValidateRange(0, 60000)]
-        [int]$WaitMilliseconds = 1000
+        [int]$WaitMilliseconds = 1000,
+
+        [ValidateRange(0, 60000)]
+        [int]$ActionMilliseconds = 8000
     )
 
     function Wait-PollerJob([object[]]$Jobs, [int]$Milliseconds) {
@@ -37,6 +48,16 @@ function Stop-ComputerPoller {
         while (@($Jobs.Handle.IsCompleted) -contains $false -and $stopwatch.ElapsedMilliseconds -lt $Milliseconds) {
             Start-Sleep -Milliseconds 20
         }
+    }
+
+    function Write-ActionEnd([object]$Action, [object]$Answer) {
+        $end = if (-not $Action.Started) { 'dropped, the agent stops' }
+        elseif ($Answer.Done) { 'done' }
+        elseif ($Answer.Error) { "failed: $($Answer.Error)" }
+        else { 'got no answer before the agent stopped' }
+        $level = if ($end -eq 'done') { 'Info' } else { 'Warning' }
+        $data = if ($Action.Id) { [ordered]@{ Id = $Action.Id } }
+        Write-ProgressRecordLog -Level $level -Source $Action.Source -Message "$($Action.Action) $end" -Data $data
     }
 
     if (-not $Poller.Pool) { return }
@@ -55,8 +76,15 @@ function Stop-ComputerPoller {
         })
     Wait-PollerJob -Jobs $running -Milliseconds $WaitMilliseconds
 
+    $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+    # Not all of the time, a PC that hangs would leave nothing for the others
+    $first = @(foreach ($target in $Poller.Targets) {
+            if ($target.Job.Action -and ($target.ActionQueue | Where-Object { $_.OnStop -and -not $_.Started })) { $target.Job }
+        })
+    Wait-PollerJob -Jobs $first -Milliseconds ($ActionMilliseconds / 2)
+
     $busy = $false
-    $closing = @(foreach ($target in $Poller.Targets) {
+    $open = @(foreach ($target in $Poller.Targets) {
             $sessions = [System.Collections.Generic.List[object]]::new()
             $readHangs = $false
             $actionAnswer = $null
@@ -78,30 +106,66 @@ function Stop-ComputerPoller {
                     Write-Verbose "Work for $($target.Name) ended without an answer: $($_.Exception.Message)"
                 }
             }
+            $last = @()
             foreach ($action in $target.ActionQueue) {
-                $end = if (-not $action.Started) { 'dropped, the agent stops' }
-                elseif ($actionAnswer.Done) { 'done' }
-                elseif ($actionAnswer.Error) { "failed: $($actionAnswer.Error)" }
-                else { 'got no answer before the agent stopped' }
-                $level = if ($end -eq 'done') { 'Info' } else { 'Warning' }
-                Write-ProgressRecordLog -Level $level -Source $action.Source -Message "$($action.Action) $end" -Data ([ordered]@{ Id = $action.Id })
+                if ($action.OnStop -and -not $action.Started -and -not $readHangs -and $target.PSSession) { $last += $action }
+                else { Write-ActionEnd -Action $action -Answer $actionAnswer }
             }
             $target.Job = $null
             $target.Abandoned = $null
 
-            # Closing the connections of a read that hangs would hang as well
-            if (-not $readHangs) {
-                $sessions.Add(@{ CimSession = $target.CimSession; PSSession = $target.PSSession })
-            }
             while ($target.ToClose.Count -gt 0) { $sessions.Add($target.ToClose.Dequeue()) }
+            @{
+                Old     = $sessions
+                # Closing the connections of a read that hangs would hang as well
+                Current = if (-not $readHangs) { @{ CimSession = $target.CimSession; PSSession = $target.PSSession } }
+                Last    = $last
+                Job     = $null
+            }
             $target.CimSession = $null
             $target.PSSession = $null
-            foreach ($open in $sessions) {
-                if ($open.CimSession -or $open.PSSession) {
-                    Start-PollerJob -Pool $Poller.Pool -Command 'Close-ComputerSession' -Parameters @{
-                        CimSession = $open.CimSession
-                        PSSession  = $open.PSSession
+        })
+
+    # One by one per PC, because a PSSession does one thing at a time
+    while ($waiting = @($open | Where-Object { $_.Last })) {
+        foreach ($computer in $waiting) {
+            $action = $computer.Last[0]
+            if (-not $computer.Job) {
+                $action.Started = $true
+                try {
+                    $computer.Job = Start-PollerJob -Pool $Poller.Pool -Command 'Invoke-ComputerAction' -Parameters @{
+                        PSSession = $computer.Current.PSSession
+                        Id        = $action.Id
+                        Action    = $action.Action
                     }
+                }
+                catch {
+                    Write-ActionEnd -Action $action -Answer @{ Error = $_.Exception.Message }
+                    $computer.Last = @($computer.Last | Select-Object -Skip 1)
+                    continue
+                }
+            }
+            if ($computer.Job.Handle.IsCompleted) {
+                $answer = try { Receive-PollerJob -Job $computer.Job } catch { @{ Error = $_.Exception.Message } }
+                Write-ActionEnd -Action $action -Answer $answer
+                $computer.Job = $null
+                $computer.Last = @($computer.Last | Select-Object -Skip 1)
+            }
+            elseif ($stopwatch.ElapsedMilliseconds -ge $ActionMilliseconds) {
+                foreach ($action in $computer.Last) { Write-ActionEnd -Action $action }
+                $computer.Last = @()
+                $computer.Current = $null
+                $busy = $true
+            }
+        }
+        Start-Sleep -Milliseconds 20
+    }
+
+    $closing = @(foreach ($sessions in @($open.Old) + @($open.Current)) {
+            if ($sessions.CimSession -or $sessions.PSSession) {
+                Start-PollerJob -Pool $Poller.Pool -Command 'Close-ComputerSession' -Parameters @{
+                    CimSession = $sessions.CimSession
+                    PSSession  = $sessions.PSSession
                 }
             }
         })

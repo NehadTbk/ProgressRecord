@@ -9,6 +9,11 @@ function Show-VirtualDisplayWindow {
         Until a line about that PC comes in, the details only show what the row knows,
         without the buttons.
 
+        Above the overview a green line tells which groups are done.
+
+        While a rule counts down to turn a PC off, both screens have a button to keep it on.
+        The window comes to the front when that starts, otherwise nobody would see it in time.
+
         An error inside the window never shows the WinForms "unhandled exception" dialog:
         a normal error in the timer is kept in Sync.Error and the window keeps going, and
         an error that can't be handled (like Ctrl+C stopping PowerShell) ends the window
@@ -42,7 +47,7 @@ function Show-VirtualDisplayWindow {
 
         $form = [System.Windows.Forms.Form]::new()
         $form.Text = $Sync.Title
-        $form.ClientSize = [System.Drawing.Size]::new(480, 404)
+        $form.ClientSize = [System.Drawing.Size]::new(480, 430)
         $form.FormBorderStyle = 'FixedSingle'
         $form.MaximizeBox = $false
         $form.StartPosition = 'CenterScreen'
@@ -65,7 +70,7 @@ function Show-VirtualDisplayWindow {
         $script:detailPanel = [System.Windows.Forms.Panel]::new()
         foreach ($panel in $script:overviewPanel, $script:detailPanel) {
             $panel.Location = [System.Drawing.Point]::new(0, 44)
-            $panel.Size = [System.Drawing.Size]::new(480, 360)
+            $panel.Size = [System.Drawing.Size]::new(480, 386)
             $form.Controls.Add($panel)
         }
         # More PCs than fit get a scroll bar
@@ -87,6 +92,17 @@ function Show-VirtualDisplayWindow {
         $script:dryRunLabel.TextAlign = 'TopRight'
         $script:dryRunLabel.ForeColor = [System.Drawing.Color]::DarkRed
         $script:dryRunLabel.Text = 'DRY RUN'
+
+        # Only there when a group is done, the rows then move down a little
+        $script:readyLabel = Add-FormLabel 12 42 456 $boldFont $form
+        $script:readyLabel.ForeColor = [System.Drawing.Color]::SeaGreen
+        $script:readyLabel.AutoEllipsis = $true
+        $script:showReady = {
+            $show = $script:readyLabel.Text -ne ''
+            $script:readyLabel.Visible = $show -and $script:shownPc -eq ''
+            $top = if ($show) { 68 } else { 44 }
+            if ($script:overviewPanel.Top -ne $top) { $script:overviewPanel.SetBounds(0, $top, 480, 430 - $top) }
+        }
 
         # Everything on the PC counts in this speed, so it can be high while the download is paused
         $netCaption = Add-FormLabel 12 34 300 $null
@@ -154,6 +170,21 @@ function Show-VirtualDisplayWindow {
         $script:cancelButton.Add_Click({ $script:sync.Commands.Enqueue("CANCEL $($script:shownId)") })
         $script:detailPanel.Controls.Add($script:cancelButton)
 
+        # On the place of the buttons for a download, those are never there during a countdown
+        $script:keepButton = [System.Windows.Forms.Button]::new()
+        $script:keepButton.Location = [System.Drawing.Point]::new(330, 204)
+        $script:keepButton.Size = [System.Drawing.Size]::new(138, 140)
+        $script:keepButton.Text = 'Keep on'
+        $script:keepButton.Font = $boldFont
+        $script:keepButton.Visible = $false
+        $script:keepButton.Add_Click({ $script:sync.Commands.Enqueue("KEEP $($script:shownPc)") })
+        $script:detailPanel.Controls.Add($script:keepButton)
+        $script:countingDown = $false
+
+        # Under the graph, a warning of a rule can be a long text
+        $script:noticeLabel = Add-FormLabel 12 352 456 $null
+        $script:noticeLabel.ForeColor = [System.Drawing.Color]::Firebrick
+
         $script:form = $form
         $script:showView = {
             param($view)
@@ -169,9 +200,12 @@ function Show-VirtualDisplayWindow {
             $script:installBar.Value = [math]::Max(0, $view.InstallPercent)
             $script:installLabel.Text = $view.InstallText
             $script:etaLabel.Text = $view.EtaText
+            $script:noticeLabel.Text = $view.NoticeText
             $script:pauseButton.Visible = $view.ShowPause -or $view.ShowResume
             $script:pauseButton.Text = if ($view.ShowResume) { 'Resume' } else { 'Pause' }
             $script:cancelButton.Visible = $view.ShowCancel
+            $script:keepButton.Visible = $view.ShowKeepOn
+            if ($view.ShowKeepOn) { $script:keepButton.BringToFront() }
         }
 
         # Goes to the details of a PC, or to the overview with an empty name
@@ -193,6 +227,7 @@ function Show-VirtualDisplayWindow {
             $script:titleLabel.Text = if ($detail) { $Pc } else { 'All PCs' }
             $script:detailPanel.Visible = $detail
             $script:overviewPanel.Visible = -not $detail
+            & $script:showReady
         }
 
         $script:addRow = {
@@ -211,7 +246,11 @@ function Show-VirtualDisplayWindow {
                 Net      = Add-FormLabel 8 48 110 $null $panel
                 Download = Add-FormLabel 118 48 160 $null $panel
                 Eta      = Add-FormLabel 282 48 144 $null $panel
+                Notice   = Add-FormLabel 8 48 418 $null $panel
+                KeepOn   = [System.Windows.Forms.Button]::new()
             }
+            $row.Notice.ForeColor = [System.Drawing.Color]::Firebrick
+            $row.Notice.Visible = $false
             $row.Name.Text = $Pc
             $row.Status.TextAlign = 'TopRight'
             $row.Eta.TextAlign = 'TopRight'
@@ -228,6 +267,14 @@ function Show-VirtualDisplayWindow {
                         & $script:showScreen $this.Tag
                     })
             }
+            # After the loop: this button must not open the details
+            $row.KeepOn.Location = [System.Drawing.Point]::new(330, 28)
+            $row.KeepOn.Size = [System.Drawing.Size]::new(96, 40)
+            $row.KeepOn.Text = 'Keep on'
+            $row.KeepOn.Tag = $Pc
+            $row.KeepOn.Visible = $false
+            $row.KeepOn.Add_Click({ $script:sync.Commands.Enqueue("KEEP $($this.Tag)") })
+            $panel.Controls.Add($row.KeepOn)
             $script:rows[$Pc] = $row
         }
 
@@ -245,6 +292,23 @@ function Show-VirtualDisplayWindow {
                 $row.Net.Text = $computer.NetText
                 $row.Download.Text = $computer.DownloadText
                 $row.Eta.Text = $computer.EtaText
+                # There is only room for one of the two, and a warning is more important
+                $row.Notice.Text = $computer.NoticeText
+                $row.Notice.Visible = $computer.NoticeText -ne ''
+                foreach ($label in $row.Net, $row.Download, $row.Eta) { $label.Visible = $computer.NoticeText -eq '' }
+                $row.KeepOn.Visible = $computer.ShowKeepOn
+                # Otherwise they lie over the button
+                $row.Bar.Width = if ($computer.ShowKeepOn) { 312 } else { 414 }
+                $row.Notice.Width = if ($computer.ShowKeepOn) { 316 } else { 418 }
+            }
+            $counting = @($computers | Where-Object { $_.ShowKeepOn }).Count -gt 0
+            if ($counting -ne $script:countingDown) {
+                $script:countingDown = $counting
+                $script:form.TopMost = $counting
+                if ($counting) {
+                    if ($script:form.WindowState -eq 'Minimized') { $script:form.WindowState = 'Normal' }
+                    $script:form.Activate()
+                }
             }
         }
 
@@ -278,6 +342,8 @@ function Show-VirtualDisplayWindow {
                     }
                     if ($newest) {
                         $script:dryRunLabel.Visible = $newest.DryRun
+                        $script:readyLabel.Text = $newest.ReadyText
+                        & $script:showReady
                         & $script:showOverview $newest.Computers
                         if ($script:shownPc -and $newest.Pc -eq $script:shownPc) {
                             & $script:showView $newest

@@ -74,7 +74,7 @@
                   "enum": ["Shutdown", "Sleep"]
                 },
                 "CountdownSeconds": {
-                  "description": "Countdown on the display before the PC shuts down. Cancel stops it.",
+                  "description": "Countdown on the display before the PC shuts down. The Keep on button stops it.",
                   "type": "integer",
                   "minimum": 10,
                   "maximum": 600
@@ -135,6 +135,12 @@
                   "type": "array",
                   "uniqueItems": true,
                   "items": { "type": "integer", "minimum": 1 }
+                },
+                "IgnoreMicProcesses": {
+                  "description": "Optional. Process names of programs that use the microphone without a call, like a recorder.",
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": { "$ref": "#/$defs/name" }
                 }
               }
             }

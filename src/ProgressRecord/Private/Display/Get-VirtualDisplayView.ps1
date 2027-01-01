@@ -14,8 +14,10 @@ function Get-VirtualDisplayView {
         valid JSON gives a view with "No data" and no buttons.
 
         Computers has one row per PC for the overview: Name, StatusText, StatusColor,
-        NetMbps (also for the graph of that PC), NetText, DownloadText, DownloadPercent
-        and EtaText.
+        NetMbps (also for the graph of that PC), NetText, DownloadText, DownloadPercent,
+        EtaText, NoticeText and ShowKeepOn.
+
+        ReadyText names the groups that are done, for the overview.
 
         Numbers use a decimal point, the same as on the ESP32.
 
@@ -51,6 +53,7 @@ function Get-VirtualDisplayView {
             'failed' { 'Failed', 'Firebrick' }
             'offline' { 'Offline', 'Gray' }
             'lost' { 'Lost', 'Firebrick' }
+            'off' { 'Turned off', 'Gray' }
             default { $Status, 'Black' }
         }
     }
@@ -63,10 +66,12 @@ function Get-VirtualDisplayView {
             StatusColor     = $look[1]
             NetMbps         = [math]::Max(0.0, [double]$Data.net)
             # An old speed of a PC that doesn't answer would look like a real one
-            NetText         = if ($Data.status -in 'offline', 'lost') { '-' } else { ([double]$Data.net).ToString('0.0', $invariant) + ' Mbps' }
+            NetText         = if ($Data.status -in 'offline', 'lost', 'off') { '-' } else { ([double]$Data.net).ToString('0.0', $invariant) + ' Mbps' }
             DownloadText    = ''
             DownloadPercent = -1
             EtaText         = ''
+            NoticeText      = [string]$Data.notice
+            ShowKeepOn      = $null -ne $Data.countdown -and [double]$Data.countdown -ge 0
         }
 
         if ([double]$Data.dlDone -ge 0) {
@@ -114,6 +119,9 @@ function Get-VirtualDisplayView {
         InstallText     = ''
         InstallPercent  = -1
         EtaText         = ''
+        NoticeText      = ''
+        ReadyText       = ''
+        ShowKeepOn      = $false
         ShowPause       = $false
         ShowResume      = $false
         ShowCancel      = $false
@@ -145,6 +153,7 @@ function Get-VirtualDisplayView {
     $view.Name = [string]$data.name
     $view.Id = [string]$data.id
     $view.DryRun = [bool]$data.dryRun
+    $view.ReadyText = [string]$data.ready
 
     if ([double]$data.install -ge 0) {
         $view.InstallPercent = [int][math]::Min(100, [double]$data.install)

@@ -35,6 +35,15 @@ Describe 'Test-AdapterContract' {
         }
     }
 
+    Context 'IsRead' {
+        It 'refuses IsRead that is not a script block' {
+            $adapter = Get-ValidAdapter
+            $adapter.IsRead = $true
+            Test-AdapterContract -Adapter $adapter -WarningVariable warnings -WarningAction SilentlyContinue | Should -BeFalse
+            $warnings -join "`n" | Should -Match 'IsRead must be a script block'
+        }
+    }
+
     Context 'Close' {
         It 'accepts an adapter with a script block for Close' {
             $adapter = Get-ValidAdapter

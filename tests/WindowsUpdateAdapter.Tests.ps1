@@ -39,6 +39,7 @@ Describe 'Get-DeliveryOptimizationInfo' {
     }
 
     It 'only returns the files of Windows Update, as plain values' {
+        (Get-DeliveryOptimizationInfo).Drive | Should -Be $env:SystemDrive
         $files = (Get-DeliveryOptimizationInfo).Files
         $files | Should -HaveCount 1
         $files[0].FileId | Should -Be 'a'
@@ -373,6 +374,24 @@ Describe 'New-WindowsUpdateAdapter' {
         @(Get-TestLog)[0] | Should -Match 'gave no answer for 1 seconds'
         $script:ready = $true
         (& $adapter.GetProgress).BytesDone | Should -Be 100
+    }
+
+    It 'has not read anything before the first answer, and after an error until the next answer' {
+        $null = & $adapter.GetProgress
+        & $adapter.IsRead | Should -BeFalse
+        $null = & $adapter.GetProgress
+        & $adapter.IsRead | Should -BeTrue
+        $script:failure = 'service is off'
+        $null = & $adapter.GetProgress 3>$null
+        & $adapter.IsRead | Should -BeFalse
+        # The answer is not ready yet
+        $script:failure = $null
+        $script:ready = $false
+        $null = & $adapter.GetProgress
+        & $adapter.IsRead | Should -BeFalse
+        $script:ready = $true
+        $null = & $adapter.GetProgress
+        & $adapter.IsRead | Should -BeTrue
     }
 
     It 'closes the pool, once' {

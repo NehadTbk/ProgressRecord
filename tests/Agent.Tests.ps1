@@ -432,8 +432,112 @@ Describe 'Invoke-AgentRound with other PCs' {
     }
 }
 
+Describe 'The rules in the agent' {
+    BeforeEach {
+        $script:ProgressRecordLogFolder = Join-Path $TestDrive ([guid]::NewGuid())
+        $script:calls = [System.Collections.Generic.List[string]]::new()
+        Mock Get-UserActivity { @{ Game = $null; Call = $null } }
+        Mock Get-RuleDefinition {
+            @{
+                Name = 'KeepAwake'
+                New  = {
+                    @{
+                        Name      = 'KeepAwake'
+                        Condition = { param($State) $State.Status -eq 'downloading' }
+                        Action    = { $script:calls.Add('Action') }
+                        Revert    = { $script:calls.Add('Revert') }
+                    }
+                }
+            }
+        }
+        $script:adapter = Get-TestAdapter -Name 'Bits' -Items @(Get-TestItem -Source 'Bits')
+        $script:display = Get-TestDisplay
+        Mock Read-ProgressRecordConfig { Get-TestConfig }
+        Mock New-ComputerPoller { @{ Pool = $null; Targets = @() } }
+        Mock Stop-ComputerPoller { $script:calls.Add('Close connections') }
+        Mock New-Collector { Get-TestCollector }
+        Mock Update-Collector { }
+        Mock New-BitsAdapter { $script:adapter }
+        Mock New-SteamAdapter { Get-TestAdapter -Name 'Steam' }
+        Mock New-WindowsUpdateAdapter { Get-TestAdapter -Name 'WindowsUpdate' }
+        Mock Start-VirtualDisplay { $script:display }
+        Mock Start-Sleep { }
+    }
+
+    It 'sends the groups that are ready to the display' {
+        Mock Update-GroupNotice { 'Office ready' }
+        Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1
+        ($script:display.Lines[0] | ConvertFrom-Json).ready | Should -Be 'Office ready'
+    }
+
+    It 'runs a rule once, and undoes it before the connections are closed' {
+        Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 3
+        $script:calls | Should -Be @('Action', 'Revert', 'Close connections')
+    }
+
+    It 'hears the Keep on button before the rules, so a press in the last second is not too late' {
+        Mock Invoke-RuleRound { $script:calls.Add('Rules') }
+        Mock Invoke-DisplayCommand { $script:calls.Add($Command) }
+        $script:display = Get-TestDisplay -Commands 'PAUSE job1', 'KEEP Central-PC'
+        Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1
+        $script:calls | Should -Be @('KEEP Central-PC', 'Rules', 'PAUSE job1', 'Close connections')
+    }
+
+    It 'only logs the rules in a dry run' {
+        Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 3 -DryRun
+        $script:calls | Should -Be @('Close connections')
+        $log = Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw
+        [regex]::Matches($log, 'Dry run, would run Action') | Should -HaveCount 1
+        [regex]::Matches($log, 'Dry run, would run Revert') | Should -HaveCount 1
+    }
+
+    It 'pauses the download of this PC during a game, and resumes it when the agent stops' {
+        Mock Get-RuleDefinition { @{ Name = 'PauseOnGameOrCall'; New = { param($Settings, $Computer, $Target, $Pauses) $null = $Settings; if ($Computer.IsCentral) { New-PauseOnGameOrCallRule -Adapters $Target.Adapters -Pauses $Pauses -Owner 'me' } } } }
+        Mock Get-UserActivity { @{ Game = 't6zm'; Call = $null } }
+        $item = Get-TestItem -Source 'Bits'
+        $item.Owner = 'me'
+        $script:adapter = Get-TestAdapter -Name 'Bits' -Items @($item)
+        Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 1
+        $script:adapter.Calls | Should -Be @('Pause job1', 'Resume job1')
+        Should -Invoke Get-UserActivity -Times 1 -Exactly -ParameterFilter { $Settings.IgnoreSteamAppIds -contains 431960 }
+    }
+
+    It 'keeps the same memory of the games and calls in every round' {
+        $script:memories = [System.Collections.Generic.List[object]]::new()
+        Mock Get-UserActivity { $script:memories.Add($Memory) }
+        Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 2
+        $script:memories | Should -HaveCount 2
+        [object]::ReferenceEquals($script:memories[0], $script:memories[1]) | Should -BeTrue
+    }
+
+    It 'does not look for games and calls when the rule is off' {
+        Mock Read-ProgressRecordConfig { $config = Get-TestConfig; $config.Groups[0].Rules.PauseOnGameOrCall.Enabled = $false; $config }
+        Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 2
+        Should -Invoke Get-UserActivity -Times 0 -Exactly
+    }
+
+    It 'does nothing while a source can not be read' {
+        Mock New-SteamAdapter { $a = Get-TestAdapter -Name 'Steam'; $a.GetProgress = { throw 'no Steam' }; $a }
+        Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 2 -WarningAction SilentlyContinue
+        $script:calls | Should -Be @('Close connections')
+        # The display still shows the download
+        ($script:display.Lines[0] | ConvertFrom-Json).id | Should -Be 'job1'
+    }
+
+    It 'keeps showing the downloads when <_> fails' -ForEach 'New-RuleEngine', 'Invoke-RuleRound', 'Stop-RuleEngine' {
+        Mock $_ { throw 'rules broken' }
+        Start-ProgressRecord -ConfigPath 'settings.json' -MaxRounds 2 -WarningAction SilentlyContinue
+        $script:display.Lines | Should -HaveCount 2
+        $script:calls | Should -Contain 'Close connections'
+        Get-ChildItem -Path $script:ProgressRecordLogFolder -Filter *.log | Get-Content -Raw | Should -Match '\[Error\] \[Rules\] rules broken'
+    }
+}
+
 Describe 'Start-ProgressRecord' {
     BeforeEach {
+        # Their own tests are above, and a test must not keep the PC awake
+        Mock Get-RuleDefinition { }
+        Mock Get-UserActivity { @{ Game = $null; Call = $null } }
         $script:ProgressRecordLogFolder = Join-Path $TestDrive ([guid]::NewGuid())
         $script:display = Get-TestDisplay
         Mock Read-ProgressRecordConfig { Get-TestConfig }

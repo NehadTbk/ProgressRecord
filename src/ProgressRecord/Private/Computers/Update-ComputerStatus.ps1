@@ -12,6 +12,8 @@ function Update-ComputerStatus {
                    only a download that runs counts: Windows Update waits for minutes
                    after its last file, and then the PC is often restarted
 
+        - off      the rule ShutdownWhenDone turned it off or put it to sleep
+
         A PC starts as offline, until its first answer.
 
         A PC that is not online keeps its last known downloads in its state, but without
@@ -50,6 +52,9 @@ function Update-ComputerStatus {
         $Target.Status = 'online'
         # Whatever was wrong is over, so the same problem is logged again next time
         $Target.Logged.Clear()
+        # It still answers for a few seconds after the command. A PC that stays on longer
+        # refused it, and one that was off is on again
+        if ($Target.TurnedOff -and ($before -ne 'online' -or ((Get-Date) - $Target.TurnedOff).TotalSeconds -gt 90)) { $Target.TurnedOff = $null }
         if ($before -ne 'online') {
             Write-ProgressRecordLog -Source $source -Message 'Online'
         }
@@ -57,21 +62,23 @@ function Update-ComputerStatus {
     }
 
     if ($before -eq 'online') {
+        # Never kept for later: a cancel could then still happen an hour after the press. Before
+        # the new status, because the end of a shutdown fills in TurnedOff
+        while ($Target.ActionQueue.Count -gt 0) {
+            $action = $Target.ActionQueue.Dequeue()
+            $end = if ($action.Started) { 'got no answer, it may have worked' }
+            else { "dropped, the PC doesn't answer" }
+            if ($action.OnEnd) { & $action.OnEnd $(if ($action.Started) { 'Maybe' } else { 'Failed' }) }
+            Write-ProgressRecordLog -Level Warning -Source $action.Source -Message "$($action.Action) $end" -Data $(if ($action.Id) { [ordered]@{ Id = $action.Id } })
+        }
+
         $withButtons = @($Target.Adapters | Where-Object { @($_.Supports).Count -gt 0 } | ForEach-Object { $_.Name })
         $unfinished = @($Target.Items | Where-Object {
                 $_.Status -eq 'Downloading' -or ($_.Status -in 'Waiting', 'Paused' -and $_.Source -in $withButtons)
             })
-        $Target.Status = if ($unfinished) { 'lost' } else { 'offline' }
-        $message = if ($unfinished) { "Lost during a download: $Reason" } else { "Offline: $Reason" }
-        Write-ProgressRecordLog -Level Warning -Source $source -Message $message
-
-        # Never kept for later: a cancel could then still happen an hour after the press
-        while ($Target.ActionQueue.Count -gt 0) {
-            $action = $Target.ActionQueue.Dequeue()
-            $end = if ($action.Started) { 'got no answer, the next read shows whether it worked' }
-            else { "dropped, the PC doesn't answer" }
-            Write-ProgressRecordLog -Level Warning -Source $action.Source -Message "$($action.Action) $end" -Data ([ordered]@{ Id = $action.Id })
-        }
+        $Target.Status = if ($Target.TurnedOff) { 'off' } elseif ($unfinished) { 'lost' } else { 'offline' }
+        $message = if ($Target.TurnedOff) { 'Turned off' } elseif ($unfinished) { "Lost during a download: $Reason" } else { "Offline: $Reason" }
+        Write-ProgressRecordLog -Level $(if ($Target.TurnedOff) { 'Info' } else { 'Warning' }) -Source $source -Message $message
     }
 
     if ($Target.State) {

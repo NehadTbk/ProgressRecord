@@ -26,12 +26,13 @@
         "PauseOnGameOrCall": {
           "Enabled": true,
           "GameProcesses": ["VALORANT-Win64-Shipping", "League of Legends", "t6zm"],
-          "IgnoreSteamAppIds": [431960, 250820]
+          "IgnoreSteamAppIds": [431960, 250820],
+          "IgnoreMicProcesses": []
         }
       }
     },
     {
-      "Name": "Classroom",
+      "Name": "Office",
       "Rules": {
         "ShutdownWhenDone": {
           "Enabled": true,
@@ -64,7 +65,7 @@
     },
     {
       "Name": "PR-VM01",
-      "Group": "Classroom"
+      "Group": "Office"
     }
   ]
 }

@@ -23,6 +23,14 @@ function Invoke-RuleAction {
         Runs the rule's Revert script block instead of its Action. A rule without
         Revert is skipped.
 
+    .PARAMETER Failed
+        A hashtable that keeps the last error of the action and of Revert. With it, the same
+        error is not logged again when the rule is tried again.
+
+    .PARAMETER Quiet
+        Doesn't log that it is done, unless it failed the last time. For an action that is
+        repeated.
+
     .EXAMPLE
         Invoke-RuleAction -Rule $rule -State $state -WhatIf
     #>
@@ -35,7 +43,11 @@ function Invoke-RuleAction {
         [Parameter(Mandatory)]
         [System.Collections.IDictionary]$State,
 
-        [switch]$Revert
+        [switch]$Revert,
+
+        [System.Collections.IDictionary]$Failed = @{},
+
+        [switch]$Quiet
     )
 
     $step = if ($Revert) { 'Revert' } else { 'Action' }
@@ -47,6 +59,7 @@ function Invoke-RuleAction {
     }
 
     $source = "Rule $($Rule.Name)"
+    if ($Rule.Computer) { $source += " on $($Rule.Computer)" }
 
     if (-not $PSCmdlet.ShouldProcess($source, "Run $step")) {
         Write-ProgressRecordLog -Source $source -Message "Dry run, would run $step"
@@ -59,11 +72,18 @@ function Invoke-RuleAction {
         # A program that ends with an error code (like shutdown.exe) also counts as failed
         $PSNativeCommandUseErrorActionPreference = $true
         & $scriptBlock $State | Out-Null
-        Write-ProgressRecordLog -Source $source -Message "$step done"
+        if (-not $Quiet -or $Failed.Contains($step)) {
+            Write-ProgressRecordLog -Source $source -Message "$step done"
+        }
+        $Failed.Remove($step)
         $true
     }
     catch {
-        Write-ProgressRecordLog -Level Error -Source $source -Message "$step failed: $($_.Exception.Message)"
+        $problem = $_.Exception.Message
+        if ($Failed[$step] -ne $problem) {
+            $Failed[$step] = $problem
+            Write-ProgressRecordLog -Level Error -Source $source -Message "$step failed: $problem"
+        }
         $false
     }
 }

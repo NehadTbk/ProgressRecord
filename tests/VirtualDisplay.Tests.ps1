@@ -54,6 +54,28 @@ Describe 'Get-VirtualDisplayView' {
         (Get-VirtualDisplayView -Line (Get-TestLine -Change @{ eta = -1 })).EtaText | Should -Be 'Time left unknown'
     }
 
+    It 'shows the notice, in the details and in the overview' {
+        $rows = @(@{ name = 'PC-A'; status = 'idle'; net = 0; notice = 'Low disk space on C: 4.2 GB free' }, @{ name = 'PC-B'; status = 'idle'; net = 0; notice = '' })
+        $view = Get-VirtualDisplayView -Line (Get-TestLine -Change @{ notice = 'Low disk space on D: 1.0 GB free'; pcs = $rows })
+        $view.NoticeText | Should -Be 'Low disk space on D: 1.0 GB free'
+        $view.Computers.NoticeText | Should -Be @('Low disk space on C: 4.2 GB free', '')
+        (Get-VirtualDisplayView -Line (Get-TestLine)).NoticeText | Should -BeExactly ''
+    }
+
+    It 'shows which groups are ready' {
+        (Get-VirtualDisplayView -Line (Get-TestLine -Change @{ ready = 'Office ready' })).ReadyText | Should -BeExactly 'Office ready'
+        (Get-VirtualDisplayView -Line (Get-TestLine)).ReadyText | Should -BeExactly ''
+    }
+
+    It 'shows the Keep on button only during a countdown' {
+        $rows = @(@{ name = 'PC-A'; status = 'done'; net = 0; countdown = 0 }, @{ name = 'PC-B'; status = 'done'; net = 0; countdown = -1 })
+        $view = Get-VirtualDisplayView -Line (Get-TestLine -Change @{ countdown = 45; pcs = $rows })
+        $view.ShowKeepOn | Should -BeTrue
+        $view.Computers.ShowKeepOn | Should -Be @($true, $false)
+        (Get-VirtualDisplayView -Line (Get-TestLine -Change @{ countdown = -1 })).ShowKeepOn | Should -BeFalse
+        (Get-VirtualDisplayView -Line (Get-TestLine)).ShowKeepOn | Should -BeFalse
+    }
+
     It 'counts the total hours for a time over a day' {
         (Get-VirtualDisplayView -Line (Get-TestLine -Change @{ eta = 90061 })).EtaText | Should -Be '25:01:01 left'
     }
@@ -118,6 +140,7 @@ Describe 'Get-VirtualDisplayView' {
 
     It 'shows a <Status> PC with its last download but without a speed' -ForEach @(
         @{ Status = 'lost'; Text = 'Lost' }
+        @{ Status = 'off'; Text = 'Turned off' }
         @{ Status = 'offline'; Text = 'Offline' }
     ) {
         $change = @{ status = $Status; net = 0; dlDone = 512.0; dlTotal = 1024.0; eta = -1; actions = @() }

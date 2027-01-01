@@ -45,10 +45,15 @@ function New-PollerPool {
         'Read-ComputerSample'          = ${function:Read-ComputerSample}
         'Get-NetworkBytesPerSecond'    = ${function:Get-NetworkBytesPerSecond}
         'Get-DiskWriteBytesPerSecond'  = ${function:Get-DiskWriteBytesPerSecond}
+        'Get-DriveFreeSpace'           = ${function:Get-DriveFreeSpace}
         'Get-BackgroundAnswer'         = ${function:Get-BackgroundAnswer}
         'Get-DeliveryOptimizationInfo' = ${function:Get-DeliveryOptimizationInfo}
         'Invoke-ComputerAction'        = ${function:Invoke-ComputerAction}
+        'Get-SignedInUser'             = ${function:Get-SignedInUser}
+        'Invoke-PcShutdown'            = ${function:Invoke-PcShutdown}
+        'Send-PcMessage'               = ${function:Send-PcMessage}
         'Invoke-BitsJobAction'         = ${function:Invoke-BitsJobAction}
+        'Invoke-KeepAwakeTask'         = ${function:Invoke-KeepAwakeTask}
     }
     foreach ($name in $functions.Keys) {
         $initial.Commands.Add([System.Management.Automation.Runspaces.SessionStateFunctionEntry]::new($name, [string]$functions[$name]))

@@ -13,10 +13,11 @@ function ConvertFrom-DisplayCommand {
         ignores the command instead of acting on the wrong download.
 
         SHOW followed by the name of a PC asks for the details of that PC, for example
-        "SHOW PR-VM01".
+        "SHOW PR-VM01". KEEP with the name of a PC stops the countdown of that PC, so it
+        stays on.
 
         Returns an object with Action (Pause, Resume or Cancel, the action names of the
-        adapter contract, or Show) and Id (the download, or the name of the PC). Anything
+        adapter contract, Show or KeepOn) and Id (the download, or the name of the PC). Anything
         else (a broken serial line, a typo, a command without an id) returns nothing and
         is logged as a warning, so a bad command never reaches an adapter.
 
@@ -41,6 +42,7 @@ function ConvertFrom-DisplayCommand {
         'RESUME' { 'Resume' }
         'CANCEL' { 'Cancel' }
         'SHOW' { 'Show' }
+        'KEEP' { 'KeepOn' }
     }
 
     if (-not $action) {

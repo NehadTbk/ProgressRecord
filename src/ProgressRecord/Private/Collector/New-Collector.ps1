@@ -17,9 +17,16 @@ function New-Collector {
                           time left (Add-DownloadSample)
         - Finished        the downloads that are done, the last one that finished first
                           (New-AgentState)
+        - FreeSpace       per drive that is downloaded to its free Bytes ($null when it
+                          could not be read) and the Time of that read, only when the rule
+                          LowDiskSpace is on
+        - Pauses          the downloads that rules paused on this PC (Update-PauseMemory)
         - Peak            highest network speed since the start, in Mbps
         - NetMbps         network speed of the last sample, in Mbps
         - DiskMBps        disk write speed of the last sample, in MB/s
+        - SpeedsRead      false when one of the two could not be read, it is 0 then
+        - SignedIn        who is signed in on another PC (Users) and the Time of that read, only
+                          when the rule ShutdownWhenDone is on
 
     .PARAMETER CimSession
         An open CimSession to use. Without it, a session to the local PC is opened.
@@ -64,8 +71,12 @@ function New-Collector {
         ExcludeAdapter = $ExcludeAdapter
         Downloads      = @{}
         Finished       = @()
+        FreeSpace      = @{}
+        Pauses         = @{ Paused = @{}; LeftAlone = @{} }
         Peak           = 0.0
         NetMbps        = 0.0
         DiskMBps       = 0.0
+        SpeedsRead     = $false
+        SignedIn       = $null
     }
 }

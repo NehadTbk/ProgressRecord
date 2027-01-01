@@ -4,7 +4,7 @@ function Update-PollerTarget {
         Works one new sample of another PC into its speeds, downloads and state.
 
     .DESCRIPTION
-        Adds the speeds to the collector of the PC, gives each answer to its adapter and
+        Adds the speeds and the free space to the collector of the PC, gives each answer to its adapter and
         builds its state, the same way as for the central PC. When a source could not be
         read, its downloads of the last time stay.
 
@@ -70,7 +70,12 @@ function Update-PollerTarget {
     }
     $Target.Failing = $failing
 
-    Add-CollectorSample -Collector $Target.Collector -NetBytes $Sample.NetBytes -DiskBytes $Sample.DiskBytes
+    Add-CollectorSample -Collector $Target.Collector -NetBytes $Sample.NetBytes -DiskBytes $Sample.DiskBytes -Failed:(-not $Sample.SpeedsRead)
+    if ($null -ne $Sample.SignedIn) { $Target.Collector.SignedIn = @{ Users = $Sample.SignedIn; Time = [datetime]::UtcNow } }
+
+    foreach ($drive in $Sample.FreeSpace.Keys) {
+        $Target.Collector.FreeSpace[$drive] = @{ Bytes = $Sample.FreeSpace[$drive]; Time = [datetime]::UtcNow }
+    }
 
     foreach ($name in $Sample.Sources.Keys) {
         $answer = $Sample.Sources[$name]
@@ -80,10 +85,12 @@ function Update-PollerTarget {
         # would count as a new reading for the time left
         if (-not $answer.Slow) { $Target.ReadAt = $answer.Time }
     }
-    $Target.Items = @(foreach ($adapter in $Target.Adapters) {
-            Invoke-Safely -Source "Adapter $($adapter.Name) on $($Target.Name)" -Default @() -ScriptBlock { & $adapter.GetProgress }
-        })
+    $read = Read-AdapterProgress -Adapters $Target.Adapters -ComputerName $Target.Name
+    $Target.Items = $read.Items
+    # The adapter of a source that failed on that PC only sees that there is no new answer
+    $failed = @(Get-DownloadSource | Where-Object { $_.Title -in $failing } | ForEach-Object { $_.Name })
+    $unread = @(@($read.Unread) + $failed | Select-Object -Unique)
 
     $readAt = if ($Target.ReadAt) { $Target.ReadAt } else { Get-Date }
-    $Target.State = New-AgentState -Collector $Target.Collector -Items $Target.Items -Adapters $Target.Adapters -Time $readAt
+    $Target.State = New-AgentState -Collector $Target.Collector -Items $Target.Items -Adapters $Target.Adapters -Unread $unread -Time $readAt
 }

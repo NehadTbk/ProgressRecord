@@ -13,6 +13,9 @@ function Test-AdapterContract {
         - Pause, Resume, Cancel
                        a script block for every action listed in Supports, and none for
                        actions that are not listed
+        - IsRead       optional, a script block for an adapter that reads in the background and
+                       so doesn't fail in GetProgress. Returns $false when the last answer
+                       can't be trusted
         - Close        optional, a script block for an adapter that has something open. The
                        agent calls it when it stops
 
@@ -84,8 +87,10 @@ function Test-AdapterContract {
         }
     }
 
-    if ($Adapter.Contains('Close') -and $Adapter['Close'] -isnot [scriptblock]) {
-        $problems.Add('Close must be a script block')
+    foreach ($part in 'IsRead', 'Close') {
+        if ($Adapter.Contains($part) -and $Adapter[$part] -isnot [scriptblock]) {
+            $problems.Add("$part must be a script block")
+        }
     }
 
     foreach ($problem in $problems) {

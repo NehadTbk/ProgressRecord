@@ -155,7 +155,7 @@ function ConvertTo-SteamProgressItem {
         }
 
         $name = if ($app.Name) { $app.Name } else { "Steam app $($app.AppId)" }
-        New-ProgressItem -Id $app.AppId -Source 'Steam' -Name $name -Status $status -BytesDone $known.Bytes -BytesTotal $known.Total -Speed $speed -IsDone ($status -eq 'Done')
+        New-ProgressItem -Id $app.AppId -Source 'Steam' -Name $name -Status $status -BytesDone $known.Bytes -BytesTotal $known.Total -Speed $speed -IsDone ($status -eq 'Done') -Drive $app.Drive
     }
 
     $current = @($Info.Apps | ForEach-Object { $_.AppId })
